@@ -31,7 +31,7 @@ before starting it; leave the result here when you stop.
 
 | Date | Who | Step claimed | Branch | State |
 |---|---|---|---|---|
-| — | — | (prerequisites unclaimed) | — | open |
+| 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | claimed |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
 ## Preparatory survey — FerricNet server source (2026-12-16)
