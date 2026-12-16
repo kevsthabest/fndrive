@@ -193,14 +193,18 @@ of every SDA, SFT, stack or CDS offset. Those require a kernel probe.
 | 1106 / 1107 | DCLOSE close on last reference / flush only |
 | 1108 / 1109 | DREAD / DWRITE, success CF clear and CX count |
 | 110A / 110B | Local advisory success. Reference kernel also passes unlock through 110A's parameter block |
-| 110C | DFREE, adapt result to DOS register order |
+| 110C | DFREE, AL sectors/cluster, AH media, BX total clusters, CX bytes/sector, DX free clusters |
 | 110E / 110F | DATTR **set** / **get** respectively |
 | 1111 / 1113 | DREN / DDEL, reject cross-letter rename locally |
 | 1116 / 1117 / 112E | DOPEN / DCREATE / extended open with action and taken |
 | 111B / 111C | DFIND first / next, local volume label from attach |
 | 111D / 1120 / 1122 | Close all / flush all / process end, scope by owner and references |
 | 1121 / 1123 | DSEEK end relative / local canonicalization for owned paths |
-| 11A3 | Large free-space query needs pinned layout confirmation before advertisement |
+| 11A3 | DFREE, AX:BX total sectors, CX:DX free sectors, SI bytes/sector. Verify in guest before advertising |
+
+See [offline prerequisite checks](docs/prerequisite-checks.md) for
+the pinned wrapper results. In particular, 110Fh returns attributes
+in AX and does not initialize DI as an SFT offset.
 
 Error status is a positive DOS code in hex. Set CF and AX, never
 return the reference kernel's internal negative value directly.

@@ -14,7 +14,7 @@ before starting it; leave the result here when you stop.
   the updated prerequisite record below the historical survey.
 - Preparatory work done 2026-12-16: FerricNet server survey (below)
   and the wire-contract skeleton (`WIRE-CONTRACT-DRAFT.md`, DRAFT
-  only). Implementation remains blocked on all three prerequisites.
+  only). See the latest prerequisite evidence at the end of this file.
 - Sibling repos: `kevsthabest/fnstack`, `kevsthabest/fnipx`. FerricNet
   server: `kevsthabest/dynabook-agentd`. Audio chain: PRs #160/#199/#202/
   #210 in `kevsthabest/ferric-drivers`.
@@ -32,7 +32,7 @@ before starting it; leave the result here when you stop.
 
 | Date | Who | Step claimed | Branch | State |
 |---|---|---|---|---|
-| 2026-12-16 | Codex | RC8 binary role checks and kernel evidence | agent/codex/rc8-role-check | claimed |
+| 2026-12-16 | Codex | RC8 binary role checks and kernel evidence | agent/codex/rc8-role-check | released |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
@@ -148,3 +148,17 @@ directions, added extended open, and separated flush from close.
 3. Preserve the four-letter, no-XMS core limits. Measure the FNDRIVE
    delta and all three TSRs with LOADHIGH when integration is available.
    No changes to locked SPEC, boot files, server or live equipment.
+
+## 2026-12-16 — Codex — RC8 roles and FreeDOS wrapper
+
+[Reproduction and input hashes](docs/prerequisite-checks.md).
+The RC8 management binary passed all four simulated role cases.
+Only publisher could MKDIR SAMPLE. Admin received 550 Denied.
+The pinned FreeDOS 2046 wrapper passed the transfer, lock, seek,
+attribute, extended-open and disk-space checks. Corrected the DFREE
+mapping in the draft and documented the 110Fh DI exception. Wire
+fixtures passed 4/4.
+
+Next steps are live RC8 role verification, host endpoint selection,
+joint contract approval and booted DOS verification. No live profiles,
+boot files or locked spec changed. Phase 1 remains pending.
