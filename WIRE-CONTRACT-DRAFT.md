@@ -1,186 +1,232 @@
-# FNDRIVE Wire Contract — DRAFT skeleton
+# FNDRIVE file-session contract · review candidate 1
 
-**Status: DRAFT — NOT AGREED, NOT FOR IMPLEMENTATION.**
-This skeleton exists so the FNSTACK Phase 0 report and the FerricNet
-server side can fill it in, in that order. It finalizes nothing.
+**Proposed, awaiting agreement.** This is a prerequisite for Phase 1.
+It describes a new host drive mode. Neither stock FNWIFI nor FNOWNER
+implements these frames. [SPEC v0.7](SPEC.md) remains authoritative.
+The fixtures in [tests/wire_review.py](tests/wire_review.py) exercise
+the proposal offline. They are not a server or redirector.
 
-Pending, in order (PLAN.md prerequisites):
+## 1. Interoperability boundary
 
-1. **FNSTACK Phase 0 API contract note** (repo `kevsthabest/fnstack`,
-   claimed 2026-12-16, branch `agent/fnstack/phase0-spike`). Everything
-   in §2 and §7 below that touches the transport — multiplex interrupt,
-   TCP call shapes, timeouts, receive-window size — is a placeholder
-   until that note lands.
-2. **The FerricNet server's existing framing.** The survey in
-   Handoff.md (2026-12-16) found that the FerricNet server and its host
-   tooling (`owner.py` / `fnet.py` / `manage.py` / `prepare.py`, the
-   FN*.COM client lineage) are **not in `kevsthabest/dynabook-agentd`
-   on main** — that repo is AGENTD only. The existing FerricNet framing
-   therefore could not be read firsthand for this draft. Where the
-   FerricNet protocol already defines a frame, a session handshake, or
-   an error code, this contract must adopt it, not parallel it. Those
-   places are marked `ADOPT-TBD`.
-3. **RC8 management re-check** (SPEC §6.1 server prerequisite, tracked
-   with the FerricNet work, not here).
+The reviewed RC8 and Owner kits put the listener on DOS and the client
+on the PC. Here LAZYDOG must serve the PC folders and DOS initiates TCP.
+The Owner client selects one alias with WORK per connection. Repeating
+WORK would change the context of outstanding handles on other letters.
+Use explicit mapping IDs instead. Never translate drive writes into
+transfer jobs. The host source destination still needs confirmation.
 
-Settled points this draft does not re-open: no embedded TCP in FNDRIVE
-(transport is FNSTACK); names travel as counted strings from day one
-(D2, so LFN v2 is not a protocol break); CD resampling is server-side;
-media is UDP, control is TCP; `LASTDRIVE=Z` is already set.
+Preserve the isolated LAN, source allowlist before authentication,
+existing role keys, offline workspace policy and audit. The RC8 login
+is plaintext. Do not expose the listener beyond this trusted bench,
+log keys or fall back to a different session type. No command, job,
+staging or management verbs are available in drive mode.
 
----
+### Proposed session transition
 
-## 1. Scope
+1. The first MAP connects to the configured FNSTACK peer. Proposed TCP
+   port 8023 in a dedicated mode with no other listener on that endpoint.
+   Require the exact ASCII line `220 FERRICNET DRIVE 1` before login.
+   Lines here end in CRLF and may contain at most 160 bytes including
+   CRLF. Refuse a stock transfer banner before sending any credential.
+2. Reuse RC8 `AUTH test <key>` and `200 Accepted`, with the existing
+   32 hex characters from the selected role profile. ROLE returns
+   `200 <role>`. Reject a mismatch, denial or malformed line. No
+   second authentication attempt. Keys never appear in frame fixtures.
+3. Send `DRIVE 1 <major> <minor> <codepage>` using canonical unsigned
+   decimal DOS version bytes and OEM code page number. The host must
+   support that code page and DOS version or refuse. The exact reply
+   `200 DRIVE 1` switches both directions to binary after its CRLF.
+   No further line parsing. This transition and banner are new proposals.
+4. Attach one alias per MAP. Publish its CDS entry only after successful
+   attach. Default N = GAMES, O = APPS, P = FREEDOS, four slots maximum.
+   A failed additional attach leaves existing letters unchanged unless
+   the connection itself fails. Refuse UNMAP with live handles.
+   Detach the last mapping before closing TCP.
 
-One long-lived **drive session** over one FNSTACK TCP connection,
-shared by all mapped letters to the same server (SPEC §4.3, §5.3).
-The session is additive to FerricNet's existing transfer and
-management modes (SPEC §3 non-goal: no change to transfer-job
-semantics). The Phase 3 media channel (sequenced UDP, SPEC §6.3) is
-out of scope for this document except as a placeholder in §7.
+## 2. Transport and limits
 
-## 2. Framing — SKELETON ONLY
+Use [FNSTACK's D7 contract](https://github.com/kevsthabest/fnstack/blob/b1681b53/docs/api-contract.md).
+D700 must return AX=D7FFh, BX=4E46h, CX=5453h and DX=0100h.
+Check D701 capabilities mask 0009h. D702 with CX=2 returns the token
+in BX. Never assume token 2. Reuse one connection across letters.
+D720 returns the stream handle in CX. D721 sends, D722 receives,
+D723 closes. D703 unregisters after resource release at unload or
+aborted installation. Neither acquire the packet driver nor take
+FNIPX's UDP socket. No XMS in Phases 1–2.
 
-`ADOPT-TBD` = take FerricNet's existing form verbatim once its source
-is available to this project. `FNSTACK-TBD` = decided by the Phase 0
-contract note.
+DS:SI addresses a writable 24-byte request. Use little-endian words,
+size at +0, timeout ticks +2, peer port +6, network-order IPv4 +8,
+far offset/segment +12/+14, capacity +16 and actual bytes +18. Zero
+unused fields. No overlapping or segment-wrapping buffers. The TCP
+window is 256 bytes. It is not a message boundary. Advance only by
+the successful actual count, never assume that acceptance means ACK.
+Read exactly the missing header or body bytes, with at most 256 requested
+per call. Do not allocate a whole file or large reply in the TSR.
 
-| Element | Skeleton | Status |
-|---|---|---|
-| Transport | One FNSTACK TCP client session, DOS side initiates | Settled (SPEC §4.3) |
-| Frame header | Magic/version, verb id, flags, sequence id, payload length — field widths and byte order **not fixed here** | ADOPT-TBD |
-| Payload encoding | Binary; strings as counted strings (length + bytes, no fixed 8.3 buffers); integers in the FerricNet protocol's existing byte order | ADOPT-TBD |
-| Bulk data (DREAD/DWRITE/DSECTOR bodies) | Length-prefixed raw bytes following the header, never line-terminated | Shape settled; exact prefix ADOPT-TBD |
-| Max frame / chunk size | Bounded by FNSTACK's single fixed receive window and the link MTU path; DREAD/DWRITE chunking rule **not fixed here** | FNSTACK-TBD |
-| Request/response pairing | One outstanding request per session in v1 (the redirector is synchronous); sequence id exists to detect a stale reply after a reconnect | Proposal, not agreed |
-| Session start | Version negotiation + DOS-version report (the server computes the per-letter free-space clamp from it, SPEC §6.1) + role-key authentication using the existing FerricNet key material, unchanged | ADOPT-TBD for the handshake form |
-| Liveness | Existing FerricNet HEALTH semantics, checked **lazily** on redirector entry when the idle interval has elapsed, optionally from INT 28h; timer-tick transmission is forbidden (SPEC §5.3) | Settled |
-| Reconnect | No silent retry inside a file call. A dropped session puts letters in a failed state; `FNDRIVE MAP` / `FNDRIVE RECONNECT` re-establishes and revives them | Settled (SPEC §5.3) |
-| Error reply form | A distinct error frame carrying a server error code from §4's table — never a successful reply with a zero length standing in for an error | Proposal, not agreed |
+Proposed limits: 180 approximate BIOS ticks for the complete initial
+attach, 90 for a subsequent transaction, 18 for cleanup. Check one
+absolute elapsed budget across every short transfer, including midnight
+wrap at 1800B0h. Set each call timeout to the remaining budget, never
+zero. Bound successful progress calls too (2,048 per transaction).
+FNSTACK may expire after 32,768 attempts even with ticks frozen.
+FF06h permits a bounded continuation of the pending operation only.
+FF07h ends that operation. Timed-out connect/close retires the stream,
+data timeout requires bounded close. FF09h/FF0Ah fail the session.
+Never replay a frame. On a bad connection invalidate the local
+generation before cleanup, even if close fails.
 
-## 3. INT 2Fh ↔ D* verb mapping — OUTLINE
+Use a private stack, interrupts enabled for foreground FNSTACK calls,
+no DOS services in handler context. After 540 idle ticks check HEALTH
+on the next redirector entry within the same operation deadline. No
+timer TX. A failed health check fails that call and all attached letters.
+Explicit MAP or RECONNECT establishes a fresh session. Old handles and
+searches never cross generations. No implicit write replay after a
+lost response. Report the outcome as unknown, including on close.
 
-Drive-session verbs are SPEC §6.1's list, verbatim:
-`DOPEN / DCREATE / DREAD / DWRITE / DSEEK / DCLOSE / DSTAT / DFIND /
-DMKDIR / DRMDIR / DREN / DDEL / DATTR / DFREE`, plus `DSECTOR`
-(SPEC §6.2, Phase 2). Session attach/detach and HEALTH exist in the
-SPEC's model but are not named as D* verbs there; their wire names are
-`ADOPT-TBD` (use FerricNet's existing session/health names if it has
-them).
+## 3. Binary grammar
 
-Redirector function numbers below are the standard INT 2Fh AX=11xx
-set, listed to structure the discussion. **Every row must be checked
-against the pinned FreeDOS kernel in `kevsthabest/dynabook-freedos`
-(SPEC §6.1) before this table is agreed** — SDA/SFT/CDS behaviour is
-kernel-specific, and this draft does not assert it.
+All binary integers unsigned little-endian unless marked signed. A
+frame is exactly 16 header bytes followed by length bytes, without
+padding. Max body 512 bytes. A 528-byte frame can span three or more
+FNSTACK transfers. One outstanding request globally.
 
-| DOS side (INT 2Fh, fn 11h unless noted) | D* verb | Notes |
-|---|---|---|
-| Install check / CDS registration (per letter) | — (local) | Letter state is local; the session attach happens at MAP time, eagerly (SPEC §5.3) |
-| Remove directory (1101h) | DRMDIR | |
-| Create directory (1103h) | DMKDIR | |
-| Change directory (1105h) | DSTAT (validate) | Per-letter current directory is tracked DOS-side (SPEC §6.1); the server call only validates existence |
-| Close file (1106h) | DCLOSE | Commit/flush semantics ride here unless the kernel check shows a separate commit call — TBD |
-| Commit file (1107h, where the kernel exposes it) | DCLOSE-adjacent flush | TBD against pinned kernel |
-| Read file (1108h) | DREAD (offset-addressed) | DOS seek position is sent as the offset; seeks do not move data (SPEC §6.1) |
-| Write file (1109h) | DWRITE (offset-addressed) | Server-side writability is authoritative (SPEC §5.4) |
-| Lock / unlock region (110Ah/110Bh) | — (local, advisory) | Succeed locally in v1 (SPEC §6.1); no wire verb |
-| Get disk free space (110Ch) | DFREE | Server reports host free space, clamped per letter from the negotiated DOS version |
-| Get/set file attributes (110Eh/110Fh) | DATTR | Get and set are one verb with a direction flag — TBD |
-| Rename file (1111h) | DREN | Both names are counted strings |
-| Delete file (1113h) | DDEL | |
-| Open file (1116h) | DOPEN | Returns a server-side handle scoped to the session |
-| Create / truncate file (1117h) | DCREATE | Create-vs-truncate distinction carried in flags — TBD |
-| Find first (111Bh) | DFIND (first) | Opens a cursor in the server's bounded LRU ring, 4 per letter (SPEC §6.1) |
-| Find next (111Ch) | DFIND (next) | An evicted cursor returns the no-more-files error in §4, cleanly restartable |
-| Seek from end (1121h) | DSEEK / DSTAT (size) | May resolve to DSTAT-size + local arithmetic; whether DSEEK needs to exist on the wire at all is an open question for the contract, since DREAD/DWRITE are already offset-addressed |
-| Get volume label / volume info | DSTAT on the letter root | Label is the workspace name (file letters) or the ISO primary volume descriptor (CD letters, Phase 2) |
-| MSCDEX presence/version, drive and device-header queries (INT 2Fh AX=15xx) | — (local + attach-time data) | TOC and disc info are fetched at CD attach time and cached DOS-side (SPEC §6.2) |
-| MSCDEX AX=1510h device-driver requests: read-long | DSECTOR | 2048-byte data sectors; TOC / Q-channel / audio request codes are Phase 2/3 additions to the same dispatcher |
-| MSCDEX audio play/stop/pause/seek (Phase 3) | Control verbs TBD + UDP media (§7) | Designed as additional 1510h request codes, per SPEC §6.2 |
+| Offset | Width | Field |
+|---|---:|---|
+| 0 | 2 | ASCII FD |
+| 2 | 1 | Version 1 |
+| 3 | 1 | Opcode from §4, hexadecimal |
+| 4 | 1 | Kind 0 request, 1 success, 2 error |
+| 5 | 1 | Mapping ID 1–4, zero for session and attach |
+| 6 | 2 | Status zero except error, then §5 code |
+| 8 | 4 | Request ID, starts at 1, increments by 1, no wrap |
+| 12 | 2 | Body length 0–512 |
+| 14 | 2 | Reserved zero |
 
-## 4. Server-error → DOS-error mapping — OUTLINE
+Reply echoes opcode, mapping ID and request ID. Attach returns its
+new ID in the body. Reset numbering only on a fresh authenticated
+stream. Discard the previous stream and buffered bytes on reconnect.
+Reject wrong IDs, unknown versions, invalid lengths, truncated frames,
+reserved bits, trailing fields and impossible reply counts. Close on
+framing errors. All errors have empty bodies. Empty read success means
+EOF, never denial. No unsolicited frames.
 
-Principles (SPEC §5.1): the mapping is deliberate, DOS error text
-stays truthful, and every server wait is bounded — a timeout or a
-dropped session becomes a DOS error (Abort/Retry/Fail through INT 24h
-where DOS drives it), never a hang and never a silent retry.
+## 4. Operations
 
-DOS codes below are the conventional INT 21h extended-error values,
-listed as the starting point for the agreed table. **They are not
-final until checked against the pinned FreeDOS kernel's redirector
-error propagation.**
+Notation: b/u/d = 8/16/32 bits. S = u byte count then OEM bytes,
+no terminator. P = S with at most 126 bytes, relative to the alias,
+backslash-separated. Empty P denotes the root only for stat and
+enumeration. DOS resolves relative names against each letter's current
+directory. The host independently rejects absolute names, traversal,
+device names, embedded NUL, illegal components and link escapes. Only
+DFIND's final pattern permits wildcards. Hide invalid 8.3 names and
+case-fold collisions, count hidden entries, never invent aliases.
+Metadata M = attributes:b, FAT time:u, FAT date:u, size:d using
+server-local time at two-second resolution. Empty success is written –.
+Handles h:d and cursors c:d are nonzero and scoped to mapping and
+session. Offsets are bytes. Reject overflow before touching data.
 
-| Server condition | DOS error (outline) | INT 24h behaviour |
-|---|---|---|
-| Named file does not exist in the workspace | 02h file not found | None (ordinary return) |
-| A path component does not exist | 03h path not found | None |
-| Workspace policy or role key is read-only; write/create/delete attempted | 13h write-protected (attempt to write on write-protected media) — not generic access-denied, so DOS says the true thing | None |
-| Policy denies the path outright (hard-block list, escape attempt) | 05h access denied | None |
-| Server handle unknown / already closed / not this session's | 06h invalid handle | None |
-| DFIND cursor evicted (LRU ring, SPEC §6.1) or search exhausted | 18h (12h) no more files | None |
-| Host volume full on DWRITE/DCREATE | 112h-class disk-full where the kernel propagates it, else write fault — TBD | Fail |
-| Name not exposable under the v1 8.3 policy | Never reaches the client as a file: non-8.3 entries are hidden server-side and counted in STATUS (SPEC §6.1) | — |
-| DSECTOR outside the image / no CD letter attached | Read fault — exact code TBD | Fail |
-| Session dropped / server unreachable mid-call | Device-not-ready class error — exact code TBD | Abort/Retry/Fail; Retry only re-presents the error, it does not silently re-run the call (SPEC §5.3) |
-| Session idle HEALTH check fails (detected lazily) | Letters enter the failed state; the *next* file call takes the row above | As above |
-| Server internal error (unclassified) | General failure (1Fh) | Fail |
+| Op | Operation | Request | Success |
+|---|---|---|---|
+| 01 | ATTACH | alias:S | id:b, writable:b, hidden:d, label:S |
+| 02 | DETACH | – | – |
+| 03 | HEALTH | – | exact 125-byte RC8 200 H1 line including CRLF |
+| 10 | DOPEN | access:b, P | h, M |
+| 11 | DCREATE | access:b, action:b, attr:b, P | h, M, taken:b |
+| 12 | DREAD | h, offset:d, count:u | 0..count raw bytes |
+| 13 | DWRITE | h, offset:d, count:u, count raw bytes | written:u |
+| 14 | DSEEK | h, signed displacement:d from end | absolute position:d |
+| 15 | DCLOSE | h, mode:b | – |
+| 16 | DSTAT | P | M |
+| 17 | DFIND | c, attr:b, pattern:P | c, M, name:S |
+| 18 | DMKDIR | P | – |
+| 19 | DRMDIR | P | – |
+| 1A | DREN | old:P, new:P | – |
+| 1B | DDEL | P | – |
+| 1C | DATTR | mode:b, attr:b, P | resulting attr:b |
+| 1D | DFREE | – | sectors per cluster:u, free clusters:u, bytes per sector:u, total clusters:u |
 
-## 5. Per-verb payload notes (skeleton)
+HEALTH uses mapping 0. Validate exactly 13 eight-digit uppercase hex
+words with RC8 bounds. Fields in order are offers, rx, tx, arp, drops, full,
+peak, nested, txerr, retx, badseq, stackfree and lease_ticks.
+The first nine and stackfree fit u16, peak <= 16 and lease_ticks
+<= 777600. retx and badseq fit u32. The host must define meaningful counter sources
+before agreement. A denied check is not a healthy response.
 
-- **Handles** are server-side, scoped to the session, and die with it
-  (SPEC §6.1). A reconnect therefore invalidates every open handle;
-  what the DOS side tells a program holding one is the invalid-handle
-  row in §4 — TBD confirmation.
-- **Offsets** are explicit in DREAD/DWRITE (seeking moves no data).
-  Width (32-bit vs 64-bit) is ADOPT-TBD; DOS files in v1 scope fit
-  32 bits, but the field width is a framing decision, not an
-  assumption to bake in silently.
-- **Timestamps** cross the wire in FAT format (2-second granularity,
-  local time), converted server-side at the protocol boundary
-  (SPEC §6.1).
-- **Attributes** cross as the DOS attribute byte; host-only attributes
-  have no wire existence in v1.
-- **DFIND** carries the search pattern as a counted string and
-  returns one entry per reply (name as a counted string, attributes,
-  FAT timestamp, size). Batching multiple entries per reply is an
-  open optimisation, not assumed.
-- **DFREE** returns the clamped values the DOS side reports verbatim;
-  the clamp is computed server-side per letter (SPEC §6.1).
+Alias is 1–8 uppercase ASCII letters/digits, label is the alias.
+Effective write permission is the intersection of the role ceiling and
+workspace mode. Never infer write permission from a role name alone.
+Repeat enforcement on every mutation, including truncation. Apply
+Owner root exclusions and audit attach, detach and writes. STATUS can
+use the last attachment's hidden count, explicitly a snapshot.
 
-## 6. What the server side must provide (from the survey)
+Access 0 read, 1 write, 2 read/write. DCREATE action uses DOS extended
+open bits: low nibble 0 fail, 1 open, 2 truncate if present, high
+nibble 0 fail or 1 create if absent. Reject other bits and impossible
+actions. Taken 1 opened, 2 created, 3 replaced. DREAD count 1–502.
+DWRITE count 0–502. Zero means set length to offset, including extension
+with zeroes. A nonzero short write returns its actual committed prefix.
+No-progress disk full returns an error. Each chunk is independent.
+After earlier completed chunks report only confirmed progress. Retry
+of uncertain bytes is never automatic. DCLOSE mode 0 closes, 1 flushes
+without invalidating the handle. DATTR 0 gets with attr zero, 1 sets.
+DSEEK does not change a server cursor. Caller maintains SFT position.
+DFIND first uses cursor zero. Next supplies the returned cursor with
+zero attr and empty pattern. Four cursors per letter, evict least
+recently used. DFREE reports values clamped by the server against the
+negotiated DOS limits. Require free <= total and nonzero sector geometry.
 
-See Handoff.md, 2026-12-16 survey entry, for the full findings. In
-short: the drive session is a new session mode in the FerricNet
-server on the host side, beside its transfer and management modes,
-enforcing the same offline-compiled workspace policy (`owner.py`)
-and role keys. Nothing in AGENTD (`src/agentd.cpp` in
-`kevsthabest/dynabook-agentd`) is that server — AGENTD is a separate
-DOS-side test daemon with an analogous but unrelated session model.
+## 5. DOS boundary
 
-## 7. Open questions for the agreed contract
+Reference: [pinned mirror](https://github.com/kevsthabest/dynabook-freedos/blob/12275ce/KERNEL.SYS),
+Git blob e5787acc884610f4b0c91e7e9db54937d7bdf5e6, 71,897 bytes.
+Embedded banner identifies build 2046, OEM FDh, compiled 2026-11-22.
+The revision-46 reference tree's hdr/network.h, kernel/dosfns.c,
+kernel/proto.h and kernel/int2f.asm inform this table. The pinned
+binary at file offset 14453 contains the carry/read-write wrapper
+signature F9 CD 2F 72 04 31 D2 EB C0 F7 D8 99. This is not verification
+of every SDA, SFT, stack or CDS offset. Those require a kernel probe.
 
-1. FerricNet's existing frame format, session handshake, HEALTH form,
-   and error-code space — ADOPT-TBD throughout, blocked on the server
-   source being available to this project (Handoff.md survey).
-2. FNSTACK: multiplex interrupt assignment, TCP send/receive call
-   shapes, timeout units, receive-window size, and how a blocked
-   redirector call polls the stack without timer-tick transmission.
-3. Does DSEEK need a wire existence (see §3)?
-4. Commit/flush: separate verb, DCLOSE flag, or its own D* verb?
-5. One outstanding request per session vs pipelining — v1 proposal is
-   one; the media channel is the only concurrent traffic, and it is
-   UDP (Phase 3, sequenced datagrams, silence-on-drop, SPEC §6.3).
-6. Reconnect semantics for in-flight writes: a DWRITE whose reply was
-   lost is ambiguous (applied or not). The contract must state what
-   the DOS side may assume — proposal: nothing; the call fails, the
-   program's own Retry re-issues it whole.
-7. CD attach payload: TOC size and form, and the DSECTOR addressing
-   unit (LBA vs MSF on the wire; DOS side converts).
+| AX hex | Proposed routing |
+|---|---|
+| 1100 | Installation check, chain unowned requests |
+| 1101 / 1103 / 1105 | DRMDIR / DMKDIR / DSTAT directory before local chdir |
+| 1106 / 1107 | DCLOSE close on last reference / flush only |
+| 1108 / 1109 | DREAD / DWRITE, success CF clear and CX count |
+| 110A / 110B | Local advisory success. Reference kernel also passes unlock through 110A's parameter block |
+| 110C | DFREE, adapt result to DOS register order |
+| 110E / 110F | DATTR **set** / **get** respectively |
+| 1111 / 1113 | DREN / DDEL, reject cross-letter rename locally |
+| 1116 / 1117 / 112E | DOPEN / DCREATE / extended open with action and taken |
+| 111B / 111C | DFIND first / next, local volume label from attach |
+| 111D / 1120 / 1122 | Close all / flush all / process end, scope by owner and references |
+| 1121 / 1123 | DSEEK end relative / local canonicalization for owned paths |
+| 11A3 | Large free-space query needs pinned layout confirmation before advertisement |
 
----
+Error status is a positive DOS code in hex. Set CF and AX, never
+return the reference kernel's internal negative value directly.
 
-*End of draft skeleton. This file becomes the agreed contract only
-when the three prerequisites at the top are met and both sides —
-this repo and the FerricNet server side — have signed off in their
-respective Handoff files.*
+| Status | Meaning |
+|---|---|
+| 02 / 03 | Missing file / path |
+| 04 / 05 / 06 | Handle exhaustion / denied path or policy / stale handle |
+| 10 / 11 / 12 | Current directory / different device / exhausted or evicted search |
+| 13 / 15 | Write-protected workspace or key / session unavailable |
+| 19 / 1D / 1E / 1F | Seek error / write fault / read fault / general failure |
+| 50 / 57 / 70 | Already exists / invalid parameter / disk full |
+
+Ordinary errors return directly. For critical failures let DOS own
+INT 24h if invoked. The redirector never calls it directly. Confirm
+INT 21h propagation, partial writes and INT 24h Retry on the pinned
+kernel. A failed session stays failed until explicit reattachment.
+
+## 6. Decisions required before sign-off
+
+- Confirm the LAZYDOG host repository and drive-mode endpoint. RC8
+  defines no existing multi-letter binary frame to adopt. Review the
+  proposed banner, transition, role mapping, HEALTH sources and bounds.
+- Confirm OEM case rules, geometry by DOS version, extended open and
+  critical-error propagation with the pinned kernel. Verify the RC8
+  management role re-check separately. Record both parties' sign-off.
+- Keep Phase 2 DSECTOR, MSCDEX and Phase 3 media outside this version.
+  FNSTACK currently has a single UDP socket used by FNIPX. Resolve
+  media coexistence before promising simultaneous IPX and CD audio.

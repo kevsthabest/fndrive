@@ -9,8 +9,9 @@ before starting it; leave the result here when you stop.
   D1 letters N:/O:/P: = GAMES/APPS/FREEDOS · D2 hide non-8.3 in v1, LFN is
   the planned v2 · D3 software mixing for CD audio · D4 Phase 4 optional ·
   D5 separate-repo layout · D6 manual BootSafe discipline satisfies §7.
-- No code yet. Blocked on prerequisites (PLAN.md): FNSTACK Phase 0, the
-  wire contract, and the RC8 management re-check.
+- Wire candidate 1 is ready for joint review. Offline fixtures only.
+  Phase 1 waits for agreement and the RC8 management re-check. See
+  the updated prerequisite record below the historical survey.
 - Preparatory work done 2026-12-16: FerricNet server survey (below)
   and the wire-contract skeleton (`WIRE-CONTRACT-DRAFT.md`, DRAFT
   only). Implementation remains blocked on all three prerequisites.
@@ -31,10 +32,10 @@ before starting it; leave the result here when you stop.
 
 | Date | Who | Step claimed | Branch | State |
 |---|---|---|---|---|
-| 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | claimed |
+| 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
-## Preparatory survey — FerricNet server source (2026-12-16)
+## Historical preparatory survey — FerricNet server source (2026-12-16)
 
 Surveyed firsthand by reading text only: `kevsthabest/dynabook-agentd`
 cloned locally to `~/workspace/projects/dynabook-agentd` (main), plus
@@ -103,13 +104,46 @@ skeleton, INT 2Fh ↔ D* mapping outline, and server-error → DOS-error
 mapping outline, all explicitly DRAFT with ADOPT-TBD / FNSTACK-TBD
 markers. No DOS code was written; no phase gate has moved.
 
-## Open items
+## Prerequisite update · 2026-12-16
 
-- Wire contract document — skeleton drafted 2026-12-16
-  (`WIRE-CONTRACT-DRAFT.md`); cannot be agreed until FNSTACK's API
-  contract note exists **and** the FerricNet server's existing framing
-  is available to adopt (survey finding 1/2).
-- FerricNet server source location — SPEC Appendix A.1 discrepancy
-  (survey findings 1 and 3); amendment proposed above, owner's /
-  FerricNet seat's call.
-- RC8 management re-check — tracked with the FerricNet work, not here.
+[FNSTACK 0.5c](https://github.com/kevsthabest/fnstack/blob/b1681b53/Handoff.md)
+recommends integration. The owner requested FNDRIVE work. Use FNUPPER
+and D7 registration 2. The measured 602 KiB largest free block was
+a two-TSR boot only. Final three-TSR evidence remains due under §5.2.
+No combined-size pass or redirector delta is inferred.
+
+[Wire candidate 1](WIRE-CONTRACT-DRAFT.md) replaces the skeleton on this
+branch. It pins transport call shapes, proposes binary file operations
+and distinguishes the DOS RC8 listener from the new PC-hosted drive
+mode. Local RC8 and Owner sources were found in the 2026-12-13 kit
+trees rc8/ferric-net and owner8/ferric-net. Reviewed src/agent.rs,
+dos/transfer.rs, dos/manage.rs and wifi/{fnet,owner,manage,dashboard}.py.
+The existing WORK selection is single-alias. The PC needs an explicit
+mapping per letter. Do not point a drive client at stock FNWIFI.
+The earlier survey's source-location amendment remains open.
+
+Pinned KERNEL.SYS was read at dynabook-freedos 12275ce. Verified build
+2046 and the remote_rw carry/return sequence against the revision-46
+reference under D:\ferric-dos\vendor\ref\freedos-kernel. This is partial
+ABI evidence, not proof of all layouts. Corrected the proposed attribute
+directions, added extended open, and separated flush from close.
+
+### Verification
+
+- python tests/wire_review.py -v: 4/4 offline fixture tests passed.
+  Literal wire bytes, 1–256 byte progress, coalesced boundaries,
+  truncation, mismatched replies, EOF and malformed lengths covered.
+- RC8 Owner kit: python -m unittest test_manage test_owner passed 8/8
+  in a temporary workspace. RC8 dashboard.health decoded all 13
+  counters in the test fixture. No real credentials or network used.
+  These results do not complete the live management role re-check.
+
+### Open items
+
+1. FerricNet side: confirm the host source destination, review §6 of
+   the candidate, and record the RC8 role evidence and wire sign-off.
+2. DOS side: verify pinned layouts, extended-open, free-space and
+   critical error behavior. Record agreement here before Phase 1 code.
+3. Preserve the four-letter, no-XMS core limits. Measure the FNDRIVE
+   delta and all three TSRs with LOADHIGH when integration is available.
+   No changes to locked SPEC, boot files, server or live equipment.
