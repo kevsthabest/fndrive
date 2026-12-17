@@ -54,7 +54,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 | 2026-12-17 | FNDRIVE seat | Phase 1 — file drive (redirector + D* drive-session server), per PLAN Phase 1 and the signed wire contract candidate 2 | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | released |
-| 2026-12-17 | Codex | CP437 and CP850 names | agent/codex/oem-names | claimed |
+| 2026-12-17 | Codex | CP437 and CP850 names | agent/codex/oem-names | released |
 
 ## 2026-12-17 — Codex — slice 1a interoperability correction
 
@@ -68,10 +68,25 @@ The refusal test requires 530 and accepts Windows abort/reset or EOF
 afterward. 19 socket tests and 6 offline wire tests passed on LAZYDOG.
 No guest or hardware run. The Phase 1 claim stays with the FNDRIVE seat.
 
-Before 1b integration, incorporate this branch. Extended OEM paths
+Historical note, superseded by the OEM correction below. Extended OEM paths
 still need attention. The server accepts 437/850 in negotiation but
 its current path and name codecs use ASCII. Do not infer extended
 character support from the handshake.
+
+## 2026-12-17 — Codex — CP437 and CP850 server names
+
+Built on 2a075c5, including its u16 counted-string correction.
+Negotiated OEM handling now covers path reads, lookups, mutations,
+wildcards, DFIND replies and visibility counts. Aliases remain ASCII.
+Case folding preserves a byte when uppercase would expand or leave
+the page. Hidden collisions also block creation with 05h.
+
+LAZYDOG host tests passed 22/22 plus 6/6 wire fixtures. Two concurrent
+connections resolved 9Bh as cent and o-slash respectively. Accented
+directory and file operations passed. Mock directory entries exercised
+case collisions on Windows. DOS country-table equivalence awaits the
+separately authorized guest stage. No guest or hardware runs.
+The FNDRIVE seat retains its Phase 1 claim.
 
 ## Owner ruling — wire contract signed, Phase 1 GO (2026-12-17)
 

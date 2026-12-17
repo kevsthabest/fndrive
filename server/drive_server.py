@@ -126,27 +126,38 @@ class FramingError(Exception):
 
 # --- Name and path policy ---
 
-def valid_83_component(name):
-    """True if one path component is a representable 8.3 name.
+class OemNames:
+    """A session selects a single-byte alphabet. Never expand a DOS byte."""
+    def __init__(self, number):
+        self.codec = f"cp{number}"
+        alphabet = bytes(range(256)).decode(self.codec)
+        self.extended = frozenset(alphabet[128:])
+        self.table = {ord(ch): ch.upper() for ch in alphabet
+                      if len(ch.upper()) == 1 and ch.upper() in alphabet}
 
-    Lowercase is representable (DOS displays it folded), so the check
-    runs on the uppercased form; length, dot placement and the DOS
-    character set decide.
-    """
-    upper = name.upper()
-    if upper in (".", "..") or not upper or len(upper) > 12:
-        return False
-    base, dot, ext = upper.partition(".")
-    if not base or len(base) > 8 or len(ext) > 3:
-        return False
-    if dot and (not ext or "." in ext):
-        return False
-    return all(ch in _NAME_CHARS for ch in base + ext)
+    def fold(self, text):
+        return text.translate(self.table)
+
+    def valid(self, name):
+        # Reject unrepresentable characters before folding. Otherwise a
+        # Unicode-only host spelling could masquerade as an OEM name.
+        if not name or len(name) > 12 or is_device_component(name):
+            return False
+        base, dot, ext = name.partition(".")
+        if not base or len(base) > 8 or len(ext) > 3 or (dot and not ext):
+            return False
+        return all(ch in self.extended or (ch.isascii() and ch.upper() in _NAME_CHARS)
+                   for ch in base + ext)
+
+
+OEM = {number: OemNames(number) for number in ACCEPT_CODEPAGES}
 
 
 def is_device_component(name):
     """DOS device names are reserved with or without an extension."""
-    return name.upper().partition(".")[0] in DEVICE_NAMES
+    stem = name.upper().partition(".")[0]
+    # Windows recognizes these superscript digits in DOS device names.
+    return stem.translate(str.maketrans("\u00b9\u00b2\u00b3", "123")) in DEVICE_NAMES
 
 
 def dos_attr(path):
@@ -187,17 +198,17 @@ def metadata(path):
     return struct.pack("<BHHI", dos_attr(path), fat_time, fat_date, size)
 
 
-def dos_wildcard_match(pattern, name):
+def dos_wildcard_match(pattern, name, oem):
     """DOS-style wildcard match (* and ?) on uppercased 8.3 names."""
     regex = ""
-    for ch in pattern.upper():
+    for ch in oem.fold(pattern):
         if ch == "*":
             regex += ".*"
         elif ch == "?":
             regex += "."
         else:
             regex += re.escape(ch)
-    return re.fullmatch(regex, name.upper()) is not None
+    return re.fullmatch(regex, oem.fold(name)) is not None
 
 
 class Workspace:
@@ -209,7 +220,7 @@ class Workspace:
         self.mode = mode  # "read" or "write" from configuration
         self.grants = set(grants)  # roles explicitly granted this alias
 
-    def visible_entries(self, directory):
+    def visible_entries(self, directory, oem, *, creating=None):
         """(visible, hidden_count) for one directory listing.
 
         An entry is hidden when its name is not valid 8.3, when it is
@@ -224,13 +235,16 @@ class Workspace:
             raise DriveError(ERR_PATH_NOT_FOUND)
         folded = {}
         for entry in entries:
-            folded.setdefault(entry.name.upper(), []).append(entry)
+            folded.setdefault(oem.fold(entry.name), []).append(entry)
+        if creating is not None and len(folded.get(oem.fold(creating), ())) > 1:
+            # An ambiguous name must not be reinterpreted as a new file.
+            raise DriveError(ERR_DENIED)
         visible = []
         hidden = 0
         for entry in entries:
-            if not valid_83_component(entry.name):
+            if not oem.valid(entry.name):
                 hidden += 1
-            elif len(folded[entry.name.upper()]) > 1:
+            elif len(folded[oem.fold(entry.name)]) > 1:
                 hidden += 1
             elif entry.is_symlink() and not self._confined(Path(entry.path)):
                 hidden += 1
@@ -238,16 +252,16 @@ class Workspace:
                 visible.append(entry)
         return visible, hidden
 
-    def count_hidden(self):
+    def count_hidden(self, oem):
         """Whole-tree hidden count, reported by ATTACH as a snapshot."""
         total = 0
         for dirpath, dirnames, filenames in os.walk(self.root):
-            _, hidden = self.visible_entries(Path(dirpath))
+            _, hidden = self.visible_entries(Path(dirpath), oem)
             total += hidden
             # Do not descend into hidden directories; DOS cannot see
             # them, and their contents are unreachable either way.
             visible_dirs = {
-                e.name for e in self.visible_entries(Path(dirpath))[0] if e.is_dir()
+                e.name for e in self.visible_entries(Path(dirpath), oem)[0] if e.is_dir()
             }
             dirnames[:] = [d for d in dirnames if d in visible_dirs]
         return total
@@ -259,7 +273,7 @@ class Workspace:
         except (ValueError, OSError):
             return False
 
-    def resolve(self, rel_components, must_exist=True):
+    def resolve(self, rel_components, oem, must_exist=True):
         """Resolve DOS path components to a confined host path.
 
         Components arrive already split on backslashes. Matching is
@@ -271,10 +285,10 @@ class Workspace:
         for index, comp in enumerate(rel_components):
             if not current.is_dir():
                 raise DriveError(ERR_PATH_NOT_FOUND)
-            visible, _ = self.visible_entries(current)
+            visible, _ = self.visible_entries(current, oem)
             match = None
             for entry in visible:
-                if entry.name.upper() == comp.upper():
+                if oem.fold(entry.name) == oem.fold(comp):
                     match = Path(entry.path)
                     break
             if match is None:
@@ -290,18 +304,18 @@ class Workspace:
             raise DriveError(ERR_DENIED)
         return current
 
-    def resolve_for_create(self, rel_components):
+    def resolve_for_create(self, rel_components, oem):
         """Resolve a path whose final component may not exist yet."""
-        parent = self.resolve(rel_components[:-1], must_exist=True)
+        parent = self.resolve(rel_components[:-1], oem)
         if not parent.is_dir():
             raise DriveError(ERR_PATH_NOT_FOUND)
         final = rel_components[-1]
-        visible, _ = self.visible_entries(parent)
+        visible, _ = self.visible_entries(parent, oem, creating=final)
         for entry in visible:
-            if entry.name.upper() == final.upper():
+            if oem.fold(entry.name) == oem.fold(final):
                 return Path(entry.path), True
         candidate = parent / final
-        if not self._confined(candidate):
+        if candidate.exists() or not self._confined(candidate):
             raise DriveError(ERR_DENIED)
         return candidate, False
 
@@ -317,7 +331,7 @@ def counted(body, offset=0, *, final=True):
     return body[start:end], end
 
 
-def parse_path(body, offset=0, pattern=False, *, final=True):
+def parse_path(body, oem, offset=0, pattern=False, *, final=True):
     """Read a P field (counted string, at most 126 bytes) from a body.
 
     Returns (components, next_offset). The empty path denotes the
@@ -331,7 +345,7 @@ def parse_path(body, offset=0, pattern=False, *, final=True):
     if len(raw) > MAX_PATH:
         raise DriveError(ERR_INVALID)
     try:
-        text = raw.decode("ascii")
+        text = raw.decode(oem.codec)
     except UnicodeDecodeError:
         raise DriveError(ERR_INVALID)
     if "\x00" in text:
@@ -348,15 +362,15 @@ def parse_path(body, offset=0, pattern=False, *, final=True):
             raise DriveError(ERR_DENIED)
         if pattern and index == len(components) - 1:
             stripped = comp.replace("*", "A").replace("?", "A")
-            if not valid_83_component(stripped):
+            if not oem.valid(stripped):
                 raise DriveError(ERR_DENIED)
-        elif not valid_83_component(comp):
+        elif not oem.valid(comp):
             raise DriveError(ERR_DENIED)
     return components, end
 
 
-def pack_string(text):
-    raw = text.encode("ascii")
+def pack_string(text, codec="ascii"):
+    raw = text.encode(codec)
     return struct.pack("<H", len(raw)) + raw
 
 
@@ -458,6 +472,7 @@ class Session:
         if major not in ACCEPT_DOS_MAJOR or codepage not in ACCEPT_CODEPAGES:
             self.send_line("550 Unsupported DOS version or code page")
             raise FramingError("unsupported DRIVE 1 parameters")
+        self.oem = OEM[codepage]
         self.send_line("200 DRIVE 1")
 
     def binary_phase(self):
@@ -573,7 +588,7 @@ class Session:
         new_id = next(i for i in range(1, 5) if i not in self.mappings)
         mapping = Mapping(new_id, workspace)
         self.mappings[new_id] = mapping
-        hidden = workspace.count_hidden()
+        hidden = workspace.count_hidden(self.oem)
         writable = 1 if self.writable(mapping) else 0
         self.server.audit(f"ATTACH role={self.role} alias={alias} "
                           f"mapping={new_id} writable={writable}")
@@ -606,12 +621,12 @@ class Session:
         """
         if access not in (0, 1, 2):
             raise DriveError(ERR_INVALID)
-        components, _ = parse_path(path)
+        components, _ = parse_path(path, self.oem)
         if create_action is None:
-            target = mapping.workspace.resolve(components)
+            target = mapping.workspace.resolve(components, self.oem)
             exists = True
         else:
-            target, exists = mapping.workspace.resolve_for_create(components)
+            target, exists = mapping.workspace.resolve_for_create(components, self.oem)
         if exists and target.is_dir():
             raise DriveError(ERR_DENIED)
         taken = 1
@@ -750,8 +765,8 @@ class Session:
 
     def op_dstat(self, mapping_id, body):
         mapping = self.mapping(mapping_id)
-        components, _ = parse_path(body)
-        target = mapping.workspace.resolve(components)
+        components, _ = parse_path(body, self.oem)
+        target = mapping.workspace.resolve(components, self.oem)
         return metadata(target)
 
     def op_dfind(self, mapping_id, body):
@@ -760,14 +775,14 @@ class Session:
             raise DriveError(ERR_INVALID)
         cursor_id, attr = struct.unpack("<IB", body[:5])
         if cursor_id == 0:
-            components, _ = parse_path(body, offset=5, pattern=True)
+            components, _ = parse_path(body, self.oem, offset=5, pattern=True)
             if not components:
                 raise DriveError(ERR_INVALID)
             *dir_components, pattern = components
-            directory = mapping.workspace.resolve(dir_components)
+            directory = mapping.workspace.resolve(dir_components, self.oem)
             if not directory.is_dir():
                 raise DriveError(ERR_PATH_NOT_FOUND)
-            visible, _ = mapping.workspace.visible_entries(directory)
+            visible, _ = mapping.workspace.visible_entries(directory, self.oem)
             matches = []
             for entry in visible:
                 entry_attr = dos_attr(Path(entry.path))
@@ -777,9 +792,9 @@ class Session:
                 special = entry_attr & (ATTR_HIDDEN | ATTR_SYSTEM | ATTR_DIRECTORY)
                 if special & ~attr:
                     continue
-                if dos_wildcard_match(pattern, entry.name):
+                if dos_wildcard_match(pattern, entry.name, self.oem):
                     matches.append(Path(entry.path))
-            matches.sort(key=lambda p: p.name.upper())
+            matches.sort(key=lambda p: self.oem.fold(p.name).encode(self.oem.codec))
             if len(mapping.cursors) >= 4:
                 evicted = mapping.cursor_order.pop(0)
                 del mapping.cursors[evicted]
@@ -802,11 +817,11 @@ class Session:
         found = state["matches"][state["index"]]
         state["index"] += 1
         return (struct.pack("<I", cursor_id) + metadata(found)
-                + pack_string(found.name.upper()))
+                + pack_string(self.oem.fold(found.name), self.oem.codec))
 
     def _mutation_path(self, mapping, body, offset=0):
         self.require_writable(mapping)
-        components, next_offset = parse_path(body, offset=offset)
+        components, next_offset = parse_path(body, self.oem, offset=offset)
         if not components:
             raise DriveError(ERR_DENIED)  # the root itself is not mutable
         return components, next_offset
@@ -814,7 +829,7 @@ class Session:
     def op_mkdir(self, mapping_id, body):
         mapping = self.mapping(mapping_id)
         components, _ = self._mutation_path(mapping, body)
-        target, exists = mapping.workspace.resolve_for_create(components)
+        target, exists = mapping.workspace.resolve_for_create(components, self.oem)
         if exists:
             raise DriveError(ERR_EXISTS)
         target.mkdir()
@@ -823,7 +838,7 @@ class Session:
     def op_rmdir(self, mapping_id, body):
         mapping = self.mapping(mapping_id)
         components, _ = self._mutation_path(mapping, body)
-        target = mapping.workspace.resolve(components)
+        target = mapping.workspace.resolve(components, self.oem)
         if not target.is_dir():
             raise DriveError(ERR_PATH_NOT_FOUND)
         try:
@@ -835,12 +850,12 @@ class Session:
     def op_rename(self, mapping_id, body):
         mapping = self.mapping(mapping_id)
         self.require_writable(mapping)
-        old_components, offset = parse_path(body, final=False)
-        new_components, _ = parse_path(body, offset=offset)
+        old_components, offset = parse_path(body, self.oem, final=False)
+        new_components, _ = parse_path(body, self.oem, offset=offset)
         if not old_components or not new_components:
             raise DriveError(ERR_DENIED)
-        source = mapping.workspace.resolve(old_components)
-        target, exists = mapping.workspace.resolve_for_create(new_components)
+        source = mapping.workspace.resolve(old_components, self.oem)
+        target, exists = mapping.workspace.resolve_for_create(new_components, self.oem)
         if exists:
             raise DriveError(ERR_EXISTS)
         source.rename(target)
@@ -849,7 +864,7 @@ class Session:
     def op_delete(self, mapping_id, body):
         mapping = self.mapping(mapping_id)
         components, _ = self._mutation_path(mapping, body)
-        target = mapping.workspace.resolve(components)
+        target = mapping.workspace.resolve(components, self.oem)
         if target.is_dir():
             raise DriveError(ERR_DENIED)
         target.unlink()
@@ -862,8 +877,8 @@ class Session:
         if len(body) < 2:
             raise DriveError(ERR_INVALID)
         mode, attr = body[0], body[1]
-        components, _ = parse_path(body, offset=2)
-        target = mapping.workspace.resolve(components)
+        components, _ = parse_path(body, self.oem, offset=2)
+        target = mapping.workspace.resolve(components, self.oem)
         if mode == 0:
             if attr != 0:
                 raise DriveError(ERR_INVALID)  # a get carries attr zero

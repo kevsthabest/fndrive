@@ -43,15 +43,15 @@ OP_DATTR = 0x1C
 OP_DFREE = 0x1D
 
 
-def p_field(text):
-    raw = text.encode("ascii")
+def p_field(text, codec="ascii"):
+    raw = text.encode(codec)
     return struct.pack("<H", len(raw)) + raw
 
 
 class DriveClient:
     """A contract client: banner, AUTH, ROLE, DRIVE 1, then frames."""
 
-    def __init__(self, port, key, expect_banner=b"220 FERRICNET DRIVE 1\r\n"):
+    def __init__(self, port, key, expect_banner=b"220 FERRICNET DRIVE 1\r\n", *, page=437):
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
         self.buf = b""
         banner = self.read_line()
@@ -63,7 +63,7 @@ class DriveClient:
             raise AssertionError(f"AUTH refused: {reply!r}")
         self.send_line("ROLE")
         self.role = self.read_line().decode("ascii").strip().split(" ", 1)[1]
-        self.send_line("DRIVE 1 7 0 437")
+        self.send_line(f"DRIVE 1 7 0 {page}")
         reply = self.read_line()
         if reply != b"200 DRIVE 1\r\n":
             raise AssertionError(f"DRIVE refused: {reply!r}")
@@ -176,8 +176,8 @@ class DriveServerTests(unittest.TestCase):
         cls.server.stop()
         cls.tmp.cleanup()
 
-    def client(self, role="publisher"):
-        client = DriveClient(self.port, self.keys[role])
+    def client(self, role="publisher", page=437):
+        client = DriveClient(self.port, self.keys[role], page=page)
         self.addCleanup(client.close)
         return client
 
@@ -210,6 +210,55 @@ class DriveServerTests(unittest.TestCase):
         c.close()
 
     # -- attach / health --
+
+    def test_oem_sessions(self):
+        root = self.dirs["APPS"]
+        for filename, content in [("\u00a2.TXT", b"one"), ("\u00f8.TXT", b"four"),
+                                  ("\u2603.TXT", b"hidden")]:
+            path = root / filename
+            path.write_bytes(content)
+            self.addCleanup(path.unlink)
+        first = self.client(page=437)
+        second = self.client(page=850)
+        for c, expected, upper in [(first,3,0x9b), (second,4,0x9d), (first,3,0x9b)]:
+            mapping, _, hidden = c.attach("APPS")
+            # CP850 also represents the cent sign.
+            self.assertEqual(hidden, 2 if c is first else 1)
+            name = b"\x05\x00\x9b.TXT"
+            stat = c.ok(OP_DSTAT, mapping, name)
+            self.assertEqual(struct.unpack("<BHHI", stat)[-1], expected)
+            found = c.ok(OP_DFIND, mapping, bytes(5)+name)
+            self.assertEqual(found[13:], b"\x05\x00"+bytes([upper])+b".TXT")
+            c.ok(OP_DETACH, mapping)
+
+    def test_oem_mutations(self):
+        for page in (437,850):
+            c = self.client(page=page)
+            mapping, _, _ = c.attach("APPS")
+            field = lambda s: p_field(s, f"cp{page}")
+            c.ok(OP_DMKDIR, mapping, field("caf\u00e9"))
+            old = field("CAF\u00c9\\stra\u00dfe.txt")
+            new = field("caf\u00e9\\d\u00e9mo.dat")
+            result = c.ok(OP_DCREATE, mapping, b"\x02\x11\x00"+old)
+            c.ok(OP_DCLOSE, mapping, result[:4]+b"\0")
+            found = c.ok(OP_DFIND, mapping, bytes(5)+field("CAF\u00c9\\STR?*.TXT"))
+            self.assertEqual(found[13:], field("STRA\u00dfE.TXT"))
+            c.ok(OP_DREN, mapping, old+new)
+            c.ok(OP_DDEL, mapping, field("CAF\u00c9\\D\u00c9MO.DAT"))
+            c.ok(OP_DRMDIR, mapping, field("CAF\u00c9"))
+
+    def test_oem_collision(self):
+        from unittest.mock import patch
+        # Also exercise this on Windows, where the host may disallow
+        # creating the two distinct spellings in the same folder.
+        ws = drive_server.Workspace("TEST", self.dirs["APPS"], "write", [])
+        entries = [ws.root / s for s in ("\u00e9.txt","\u00c9.TXT","SS","\u00df")]
+        with patch.object(drive_server.os, "scandir", return_value=entries):
+            visible, hidden = ws.visible_entries(ws.root, drive_server.OEM[437])
+            with self.assertRaises(drive_server.DriveError) as error:
+                ws.resolve_for_create(["\u00e9.TXT"], drive_server.OEM[437])
+            self.assertEqual(error.exception.status, 0x05)
+        self.assertEqual((visible, hidden), (entries[2:], 2))
 
     def test_signed_attach_bytes(self):
         # Reuse the literal example so both codecs cannot drift together.

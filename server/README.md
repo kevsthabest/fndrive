@@ -27,3 +27,17 @@ Tests (from the repo root):
 ```
 python -m unittest discover -s tests -v
 ```
+
+## OEM filenames
+
+DRIVE 1 selects CP437 or CP850 per connection. Paths and DFIND names
+use that encoding with a little-endian 16-bit byte count. Workspace
+aliases and session lines stay ASCII. A host component must fit 8.3
+and be representable in the selected page. Unrepresentable names and
+ambiguous case matches are hidden and counted at attach.
+
+Case comparison uses the Unicode uppercase mapping only when the
+result fits one byte in the negotiated page. Otherwise the original
+byte is preserved. For example, sharp s remains distinct from SS.
+This deterministic rule has been tested on the host. Comparison
+against the active FreeDOS country tables remains a guest check.
