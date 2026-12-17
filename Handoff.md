@@ -915,3 +915,34 @@ originals — exonerates or convicts the bulk read path at 4 MB
 scale; (2) DOOM from the C: copies with FNDRIVE loaded and
 mapped — separates resident presence from read traffic; (3) DOOM
 from N: without FNIPX loaded — separates stack interplay.
+
+## 2026-12-17 — FNDRIVE seat — step 4 follow-up: bulk copy truncates at ~1.3 MB
+
+The discriminating tests ran the same evening and convicted the
+sustained-transfer path:
+
+- A plain COPY of DOOM1.WAD (4,196,020 bytes) from N: failed
+  mid-copy; the session was FAILED and needed RECONNECT.
+- An XCOPY of the same file then reported success, but the copy
+  on C: is **1,295,340 bytes** — XCOPY was handed a premature
+  end-of-file ~31% in. The session died again immediately after.
+- Server side stayed clean throughout: no errors logged, every
+  RECONNECT accepted instantly, and the server's DREAD is a
+  plain seek+read that can only return 0 bytes when the client
+  asks at or past the real end of file.
+
+So on hardware, sustained reads stop delivering after roughly
+1.3 MB / a few minutes: the client either asks for a wrong
+offset or a frame desync makes a reply parse as a zero-length
+read (which also fits the session dying right after — leftover
+bytes poison the next exchange). The emulator suite and guest
+stage pass at 200 KB; neither reproduces this. Step 4 remains
+NOT passed; DOOM's R_Init halt may or may not share this root.
+
+Next steps are bench work, no more DynaBook boots until they
+land: audit w_read / xact / recv-drain for EOF-manufacturing and
+desync paths; add per-DREAD server logging (offset, count,
+bytes returned) so a future hardware run names the exact offset
+where delivery goes wrong; extend the guest stage to a 5 MB
+sustained read so frame-count-dependent failures have somewhere
+to reproduce.
