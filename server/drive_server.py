@@ -1035,6 +1035,10 @@ class DriveServer:
                 continue
             except OSError:
                 break
+            # One request in flight at a time, answered immediately:
+            # Nagle coalescing can only add delay here, never save
+            # a segment worth sending.
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             if addr[0] not in self.allow:
                 conn.close()
                 continue

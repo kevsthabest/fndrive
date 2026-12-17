@@ -73,6 +73,11 @@ def build_workspace():
     (games / "HELLO.TXT").write_bytes(b"Hello from the host workspace.\r\n")
     (games / "SUBDIR" / "INNER.TXT").write_bytes(b"Inner file, second level.\r\n")
     (games / "BIG.BIN").write_bytes(bytes((i * 7 + 3) & 0xFF for i in range(5000)))
+    # 200,000 bytes: crosses the 64 KiB SFT position boundary three
+    # times. The 5,000-byte file alone let a 16-bit position add
+    # ship to hardware (2026-12-17 qualification); this one cannot.
+    (games / "BIG64.BIN").write_bytes(
+        bytes((i * 7 + 3) & 0xFF for i in range(200_000)))
     # E-acute is CP437 0x90: representable, so the name must survive
     # the OEM round trip and show up in a guest DIR.
     (games / "CAFÉ.TXT").write_bytes("Cafe file, accented name.\r\n".encode("utf-8"))
@@ -176,6 +181,8 @@ def build_autoexec():
         "TYPE N:\\SMALL.TXT",
         "COPY N:\\BIG.BIN N:\\BIG2.BIN",
         "DIR N:\\BIG2.BIN",
+        "COPY N:\\BIG64.BIN N:\\BIG64C.BIN",
+        "DIR N:\\BIG64C.BIN",
         "REN N:\\HELLO.TXT RENAMED.TXT",
         "DIR N:\\",
         "DEL N:\\ECHO.TXT",
@@ -200,6 +207,7 @@ CHECKS = [
     ("small copy read back", ["N:\\SMALL.TXT"]),
     ("rename took effect on the server", ["RENAMED"]),
     ("5000-byte copy listed at full size", ["BIG2", "5,000"]),
+    ("200000-byte copy listed at full size", ["BIG64C", "200,000"]),
     ("read-only workspace listed", ["Directory of P:\\"]),
     ("read-only file read", ["Read-only workspace file."]),
     ("guest reached the end marker", ["FNDRIVE GUEST TEST END"]),
@@ -380,6 +388,9 @@ def main():
     big2 = games / "BIG2.BIN"
     big_ok = big2.exists() and big2.read_bytes() == \
         (games / "BIG.BIN").read_bytes()
+    big64 = games / "BIG64C.BIN"
+    big64_ok = big64.exists() and big64.read_bytes() == \
+        (games / "BIG64.BIN").read_bytes()
     echo_gone = not (games / "ECHO.TXT").exists()
     print(("PASS " if renamed.exists() else "FAIL ")
           + "server workspace shows the rename")
@@ -387,10 +398,12 @@ def main():
           + "small copy content matches on the server")
     print(("PASS " if big_ok else "FAIL ")
           + "5000-byte copy content matches on the server")
+    print(("PASS " if big64_ok else "FAIL ")
+          + "200000-byte copy content matches on the server")
     print(("PASS " if echo_gone else "FAIL ")
           + "server workspace shows the delete")
     failed += 0 if (renamed.exists() and small_ok and big_ok
-                    and echo_gone) else 1
+                    and big64_ok and echo_gone) else 1
     print("GUEST RUN", "PASS" if failed == 0 else "INCOMPLETE")
     return 0 if failed == 0 else 1
 

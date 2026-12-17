@@ -1945,11 +1945,16 @@ w_read:
         mov     ax, [io_chunk]
         mov     [di+8], ax
         mov     cx, 10
-        ; reply body goes straight to DTA + total
-        mov     ax, [io_dta_off]
-        add     ax, [io_total]
+        ; reply body goes straight to DTA + total, with the seg:off
+        ; pair normalized: a long call's later chunks can carry the
+        ; target past the segment end, and a wrapped offset would
+        ; land the data at the segment base instead.
+        movzx   eax, word [io_dta_off]
+        add     eax, [io_total]
         mov     [rx_target_off], ax
-        mov     ax, [io_dta_seg]
+        shr     eax, 16
+        shl     eax, 12                 ; carried segments, in paragraphs
+        add     ax, [io_dta_seg]
         mov     [rx_target_seg], ax
         mov     al, OP_DREAD
         call    xact_handle
@@ -1969,8 +1974,12 @@ w_read:
         ret
 .finish:
         call    sft_ptr
-        mov     ax, [io_total]
-        add     [es:di+SFT_POS], ax
+        ; The position is a dword: a 16-bit add drops the carry out
+        ; of the low word and wraps the position at every 64 KiB
+        ; boundary (the hardware qualification DOOM GPF, 2026-12-17:
+        ; everything past the first wrap was replayed data).
+        mov     eax, [io_total]
+        add     [es:di+SFT_POS], eax
         FRPUT   FR_CX, ax
         pop     bx
         call    frame_set_ok
@@ -2015,9 +2024,14 @@ w_write:
         push    cx
         push    si
         push    di
-        les     di, [io_dta_ptr]
-        add     di, [io_total]
-        mov     si, di                  ; ES:SI = source in DTA
+        movzx   eax, word [io_dta_off]
+        add     eax, [io_total]
+        mov     si, ax
+        shr     eax, 16
+        shl     eax, 12
+        add     ax, [io_dta_seg]
+        mov     es, ax                  ; ES:SI = source in DTA,
+                                        ; normalized as in w_read
         mov     di, body_buf+10
         mov     cx, [io_chunk]
         test    cx, cx
@@ -2060,8 +2074,8 @@ w_write:
         ret
 .finish:
         call    sft_ptr
-        mov     ax, [io_total]
-        add     [es:di+SFT_POS], ax
+        mov     eax, [io_total]         ; dword add, as in w_read:
+        add     [es:di+SFT_POS], eax    ; a word add wraps at 64 KiB
         ; size grows to the new position when the write passed it
         mov     eax, [es:di+SFT_POS]
         cmp     eax, [es:di+SFT_SIZE]

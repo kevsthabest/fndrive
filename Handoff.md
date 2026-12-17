@@ -55,6 +55,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-17 | FNDRIVE seat | Phase 1 — file drive (redirector + D* drive-session server), per PLAN Phase 1 and the signed wire contract candidate 2 | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | FNDRIVE seat | QEMU guest integration stage (owner's typed go, this date): real build 2046 kernel + FNSTACK + FNDRIVE.COM against the real server | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | FNDRIVE seat | Hardware qualification preparation: runbook, staging list, batch files, server config under hardware/ — prepared only; the hardware run itself awaits the owner's own go | agent/fndrive/phase1-file-drive | prepared 2026-12-17 |
+| 2026-12-17 | FNDRIVE seat | 64 KiB SFT position wrap fix (owner's go, this date): dword position advance in w_read/w_write, DTA pointer normalization, >64 KiB regression test, server TCP_NODELAY | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | Codex | Pinned SDA search mask correction | agent/codex/find-mask | released |
 | 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | released |
 | 2026-12-17 | Codex | CP437 and CP850 names | agent/codex/oem-names | released |
@@ -716,3 +717,68 @@ server listening on 0.0.0.0:18023 (allow 192.168.2.60 +
 No boot profile, AUTOEXEC or CONFIG.SYS was changed. The
 qualification run itself is attended (Option 6 console steps in
 hardware/RUNBOOK.md) and its results land here when it completes.
+
+## 2026-12-17 — FNDRIVE seat — hardware qualification: interim results and the 64 KiB position wrap
+
+Attended Option 6 run against the staged 37be5aa candidate, server
+on LAZYDOG :18023. Interim verdicts:
+
+- Step 1 (memory baseline): S6CHECK readings not yet collected.
+- Step 2 (file operations): **PASS.** DIR/TYPE/COPY/XCOPY/EDIT on
+  both letters; every server-side write hash-verified against the
+  C: originals from LAZYDOG.
+- Step 3 (live synchronization): **PASS.** Create, rename and
+  delete performed in the LAZYDOG workspace appeared on N: on the
+  next DIR with no remap.
+- Step 4 (DOOM from N:): **FAIL, root-caused** — see below.
+- Step 5 (failure drills): **partially proven unplanned.** The TCP
+  connection died during an inactive stretch (server stayed up, no
+  DETACH was ever sent); STATUS showed the session FAILED with the
+  letters intact, and `FNDRIVE RECONNECT` re-attached both mappings
+  and revived the drives. Server-kill and read-only drills still
+  owed. The idle drop itself is an open observation, not yet
+  attributed (FNSTACK idle TCP behaviour is one candidate).
+- First MAP after LOAD failed once with error 15h (session not
+  ready) on a cold stack; the immediate retry mapped cleanly.
+  Recorded as a cold-start transient; if it recurs it deserves its
+  own look.
+
+**The 64 KiB wrap.** DOOM GPF'd bit-identically on every launch
+(DOS/4GW error [35] at 008F:4C3E, same registers, THROTTLE 0 or
+not), XCOPY copied only the 771-byte DEFAULT.CFG out of the DOOM
+folder, and long COPYs re-read the same blocks forever. One defect
+explains all three: `w_read` and `w_write` advanced the SFT file
+position with a **16-bit add against the 32-bit position**, so the
+carry into the high word was lost and any sequential transfer
+wrapped at 64 KiB. The guest stage missed it because its largest
+file was 5,000 bytes — the same shared-assumption species as the
+u16 and SDA catches, this time a size assumption.
+
+Fix (owner's go, this date, including a transfer-speed look):
+- `w_read`/`w_write` finish: dword position advance.
+- DTA seg:off targets normalized per chunk in both verbs (the same
+  wrap species on the buffer pointer).
+- Server: TCP_NODELAY on accepted sockets (one request in flight,
+  answered at once; Nagle can only add delay).
+- Regression test `test_large_file_crosses_64k_boundary` (200,000
+  bytes each way in 8192-byte calls) — failed before the fix,
+  passes after. Guest stage extended with a 200,000-byte COPY,
+  host-verified: **19/19 PASS**. Full suite **37/37 + 6/6 wire
+  fixtures**. New build: FNDRIVE.COM 14,299 bytes, sha256
+  98572c4fc4a77e7e75fa53f49e4cd6f9c3e44df7aa9411e0a18bad5aa4544530.
+
+**Speed, honestly scoped.** The DOS transport loops already block
+inside FNSTACK per call (no poll tax), frames go out as single
+sends on both sides, and reads land DTA-direct. The structural
+limit is the contract itself: one outstanding request carrying at
+most 502 body bytes, so throughput is bounded by frame round trips
+(~10 KB/s observed on hardware). **Proposed amendment for the
+owner's and the FerricNet seat's consideration, not implemented:**
+raise the frame body cap (502 → 4096) in a contract revision;
+FNSTACK moves the bytes in 256-byte calls either way, so the win
+is 8x fewer turnarounds. Server and redirector changes are small;
+it needs a re-sign because the frame format is the contract.
+
+Restaging the fixed build awaits an AGENTD window (the owner will
+open one when back at the machine). After restage: DOOM from N:
+retest, the two remaining drills, step 1 readings, then step 6.

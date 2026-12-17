@@ -655,3 +655,54 @@ def test_stock_banner_is_refused(workspace):
     entry = cds_entry(dos, 13)
     assert struct.unpack_from("<H", entry, 0x43)[0] == 0
     assert received == [], "no credential may follow a refused banner"
+
+
+def test_large_file_crosses_64k_boundary(booted):
+    # Regression (hardware qualification, 2026-12-17): w_read and
+    # w_write advanced the SFT position with a 16-bit add, dropping
+    # the carry into the high word, so any sequential transfer
+    # crossing 64 KiB wrapped to early offsets. DOOM.EXE loaded
+    # corrupt past 64 KiB and GPF'd deterministically, XCOPY skipped
+    # every large file, and big COPYs re-read the same blocks. The
+    # guest stage's largest file was 5,000 bytes, so nothing caught
+    # it. This test moves 200,000 bytes each way in 8192-byte calls.
+    dos, server, workspace = booted
+    pattern = bytes(((i * 7 + 3) & 0xFF) for i in range(200_000))
+    (workspace["games"] / "BIG64K.BIN").write_bytes(pattern)
+    set_sda_name(dos, "N:\\BIG64K.BIN")
+    reset_sft(dos, mode=0)
+    dos.call_redirector(0x1116, es=SFT_SEG, di=0)
+    assert dos.get("EFLAGS") & 1 == 0, "open failed"
+    got = bytearray()
+    for _ in range(40):
+        dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=8192)
+        assert dos.get("EFLAGS") & 1 == 0
+        n = dos.get("CX")
+        got += dos.uc.mem_read(lin(DTA_SEG, 0), n)
+        if n < 8192:
+            break
+    else:
+        raise AssertionError("read never reached EOF")
+    assert bytes(got) == pattern
+    pos = struct.unpack_from(
+        "<I", bytes(dos.uc.mem_read(lin(SFT_SEG, 0x15), 4)))[0]
+    assert pos == 200_000
+    dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+    # write path: same pattern out in 8192-byte calls
+    set_sda_name(dos, "N:\\BIGW.BIN")
+    reset_sft(dos, mode=2)
+    dos.call_redirector(0x1117, es=SFT_SEG, di=0, cx=0)
+    assert dos.get("EFLAGS") & 1 == 0, "create failed"
+    off = 0
+    while off < len(pattern):
+        chunk = pattern[off:off + 8192]
+        dos.uc.mem_write(lin(DTA_SEG, 0), chunk)
+        dos.call_redirector(0x1109, es=SFT_SEG, di=0, cx=len(chunk))
+        assert dos.get("EFLAGS") & 1 == 0
+        assert dos.get("CX") == len(chunk)
+        off += len(chunk)
+    size = struct.unpack_from(
+        "<I", bytes(dos.uc.mem_read(lin(SFT_SEG, 0x11), 4)))[0]
+    assert size == 200_000
+    dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+    assert (workspace["games"] / "BIGW.BIN").read_bytes() == pattern
