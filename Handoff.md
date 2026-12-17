@@ -34,6 +34,7 @@ before starting it; leave the result here when you stop.
 |---|---|---|---|---|
 | 2026-12-16 | Codex | RC8 binary role checks and kernel evidence | agent/codex/rc8-role-check | released |
 | 2026-12-16 | Codex | Pinned FreeDOS data layout evidence | agent/codex/kernel-layout | released |
+| 2026-12-16 | Codex | Booted FreeDOS prerequisite probe | agent/codex/guest-probe | claimed |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
