@@ -20,6 +20,7 @@ class Wifi:
         }
         self.created = []
         self.frames, self.handlers = [], []
+        self.segment = 0x2000
         self.log = bytearray()
         self.u = u = Uc(UC_ARCH_X86, UC_MODE_16)
         u.mem_map(0, 0x100000)
@@ -109,11 +110,11 @@ class Wifi:
             r('SS',0x5000)
             r('ESP',0xabcd00fc)
             u.mem_write(0x500fc,pack('<HH',0x100,0x6000))
-            r('CS',0x2000)
+            r('CS',self.segment)
             u.emu_start(self.handlers[handle-1],0x60100,count=50000)
             assert r('CS')==0x6000 and r('IP')==0x100 and r('ESP')==0xabcd0100
             if not phase:
-                assert r('ES')==0x3000
+                assert r('ES')==self.segment+0x1000
                 u.mem_write(r('ES')*16+r('DI'),f)
                 r('DS',r('ES'))
                 r('SI',r('DI'))
@@ -151,7 +152,10 @@ def fixture(seq, ack, flags, body):
 
 
 def verify(image, role):
-    machine = Wifi(image, role)
+    check_role(Wifi(image, role), role, b'C:\\TEST')
+
+
+def check_role(machine, role, root):
     seq, ack = 100, 0
 
     def exchange(body=b'', syn=False):
@@ -187,9 +191,12 @@ def verify(image, role):
     assert exchange() == b'220 AGENTD 1.0.0-rc.8 WiFi ready'
     assert exchange(b'AUTH test '+machine.files[b'FNMKEY.DAT']+b'\r\n') == b'200 Accepted'
     assert exchange(b'ROLE\r\n') == b'200 '+role
-    assert exchange(b'PWD\r\n') == b'200 C:\\TEST'
+    assert exchange(b'PWD\r\n') == b'200 '+root
     health = exchange(b'HEALTH\r\n')
-    assert health.startswith(b'200 H1 ') and len(health)==123
+    assert health.startswith(b'200 H1 ')
+    counters = health[7:].split(b' ')
+    assert len(counters) == 13
+    assert all(len(c) == 8 and all(b in b'0123456789ABCDEFabcdef' for b in c) for c in counters)
     response = exchange(b'MKDIR SAMPLE\r\n')
     if role == b'publisher':
         assert response == b'200 Created' and machine.created == [b'SAMPLE'], (response,machine.created)

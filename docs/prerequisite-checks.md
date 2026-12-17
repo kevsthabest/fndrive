@@ -138,3 +138,39 @@ No software INT 24h occurred for these four responses. This does
 not establish critical-error retry behavior. Real network I/O,
 an installed redirector, other DOS versions and application
 compatibility with media byte zero remain untested.
+
+## RC8 management on booted FreeDOS 2046
+
+[Four-boot trace](../tests/evidence/rc8-guest-2046.txt)
+
+```text
+python tests/rc8_guest.py PATH_TO_KERNEL.SYS PATH_TO_FERRIC-DOS-PXE.IMG PATH_TO_FNMGMT.COM
+```
+
+Use the three pinned inputs above with Python 3.12 and Unicorn 2.1.4.
+Each role gets a clean FAT12 floppy and a disposable, partitioned
+C: drive. The shell selects C: and uses DOS EXEC to launch the
+unmodified management binary from A: with C:\FNETRC8\LEASE.CFG.
+RC8 requires the C: default drive and C:\FNETRC8\DATA. The guest
+reads the profile from C:\FNETRC8 and selects C:\TEST. The previous
+DOS stub stripped directories, so it could not check these details.
+
+Each run reached READY, accepted the synthetic test login, returned
+the expected ROLE and PWD and produced 13 eight-digit hexadecimal
+HEALTH fields. The test checks their format only. The packet driver,
+Ethernet peer, BIOS and launcher are fixtures. DOS file calls run
+inside FreeDOS. The test records directory requests and separately
+checks the resulting FAT12 directory entries.
+
+| Role | MKDIR SAMPLE | C:\TEST after the request |
+|---|---|---|
+| reader | 550 Denied | empty |
+| publisher | 200 Created | SAMPLE directory present |
+| operator | 550 Denied | empty |
+| admin | 550 Denied | empty |
+
+Only this one directory operation was tested. No shell commands,
+host network, real credentials or physical media were used. This
+does not close FerricNet's live management qualification or define
+rights for future drive verbs. After extracting the shared BIOS
+fixture, guest_probe.py reproduced the prior interrupt trace exactly.

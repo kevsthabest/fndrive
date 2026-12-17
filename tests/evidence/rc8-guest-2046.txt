@@ -1,0 +1,8 @@
+reader PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+reader PASS FAT12 directory unchanged
+publisher PASS ROLE, PWD, HEALTH, MKDIR 200 Created
+publisher PASS FAT12 directory created
+operator PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+operator PASS FAT12 directory unchanged
+admin PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+admin PASS FAT12 directory unchanged

@@ -35,7 +35,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-16 | Codex | RC8 binary role checks and kernel evidence | agent/codex/rc8-role-check | released |
 | 2026-12-16 | Codex | Pinned FreeDOS data layout evidence | agent/codex/kernel-layout | released |
 | 2026-12-16 | Codex | Booted FreeDOS prerequisite probe | agent/codex/guest-probe | released |
-| 2026-12-16 | Codex | RC8 roles under booted FreeDOS | agent/codex/rc8-guest | claimed |
+| 2026-12-16 | Codex | RC8 roles under booted FreeDOS | agent/codex/rc8-guest | released |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
@@ -190,3 +190,16 @@ Caller, wrapper, wire and offline RC8 checks passed again.
 Still open are live RC8 management verification, host endpoint and
 joint contract approval. Keep INT 24h retry and media-byte application
 compatibility on the integration checklist. No Phase 1 implementation.
+
+## 2026-12-16 — Codex — RC8 four-boot guest checks PASS
+
+[Procedure and trace](docs/prerequisite-checks.md). Four independent
+FreeDOS 2046 boots ran the pinned FNMGMT.COM through DOS EXEC with
+a simulated packet driver. Authentication, ROLE, PWD and HEALTH format
+passed. Only publisher created C:\TEST\SAMPLE, verified on the virtual
+FAT12 disk. Launch with C: selected and C:\FNETRC8\DATA present.
+Prior guest trace matched exactly. Caller, wrapper, wire and isolated
+role suites passed again.
+
+The live FerricNet qualification, host endpoint and joint wire sign-off
+remain open. No Phase 1 code or deployment.

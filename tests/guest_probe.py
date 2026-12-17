@@ -1,76 +1,8 @@
-"""Boot a private FAT12 floppy in Unicorn. Only the BIOS and shell are fixtures."""
-from pathlib import Path
-from struct import pack, unpack
-from hashlib import sha256
+"""Exercise the booted kernel with a synthetic N: responder."""
 import sys
-import unicorn as u
-from unicorn import x86_const as x
-from kernel_wrapper import PIN
-
-if not __debug__ or len(sys.argv) != 3:
-    raise SystemExit('Usage: python tests/guest_probe.py KERNEL.SYS FERRIC-DOS-PXE.IMG')
-kernel = Path(sys.argv[1]).read_bytes()
-with Path(sys.argv[2]).open('rb') as source:
-    boot = source.read(512)
-assert sha256(kernel).hexdigest() == PIN
-assert sha256(boot).hexdigest() == 'da658ac4655224c058a75dbd9b810816ae617a6e4dccbb4c04f8e4836dd9cfa1'
-# Start with a blank floppy so no source files or startup commands run.
-disk = bytearray(1474560)
-disk[:512] = boot
-fat = [0xff0, 0xfff]
-for index, (name, data) in enumerate([
-    (b'KERNEL  SYS', kernel),
-    (b'CONFIG  SYS', b'LASTDRIVE=Z\r\nSHELL=A:\\PROBE.COM\r\n'),
-    # INT FE yields to the fixture. INT 21 executes in FreeDOS, then loops.
-    (b'PROBE   COM', bytes.fromhex('cd fe cd 21 eb fa')),
-    (b'CHECK   TXT', b'FreeDOS test'),
-]):
-    start = len(fat)
-    end = start + (len(data)+511)//512
-    fat.extend(range(start+1, end))
-    fat.append(0xfff)
-    pos = (31+start)*512
-    disk[pos:pos+len(data)] = data
-    pos = 19*512 + 32*index
-    disk[pos:pos+32] = pack('<11sB14xHI', name, 32, start, len(data))
-for i in range(0, len(fat), 2):
-    n = fat[i] | ((fat[i+1] if i+1 < len(fat) else 0) << 12)
-    for base in (512, 5120):
-        pos = base + 3*i//2
-        disk[pos:pos+3] = n.to_bytes(3, 'little')
-
-m = u.Uc(u.UC_ARCH_X86, u.UC_MODE_16)
-m.mem_map(0, 0x200000)
-def get(name):
-    return m.reg_read(getattr(x, 'UC_X86_REG_'+name))
-
-def setreg(**kw):
-    for name, value in kw.items():
-        m.reg_write(getattr(x, 'UC_X86_REG_'+name), value)
-
-def word(p):
-    return int.from_bytes(m.mem_read(p, 2), 'little')
-
-def far(p):
-    return word(p)+16*word(p+2)
-
-def put(p, value):
-    m.mem_write(p, pack('<H', value & 65535))
-
-def push(v):
-    setreg(SP=(get('SP')-2)&65535)
-    put(get('SS')*16+get('SP'), v)
-
-for n in range(256):
-    put(4*n, n*4)
-    put(4*n+2, 0xf000)
-    m.mem_write(0xf0000+n*4, bytes([0xcd,n,0xcf]))
-put(0x410, 0x21)
-put(0x413, 640)
-put(0x44a, 80)
-m.mem_write(0x484, b'\x18')
-m.mem_write(0xf0000+4*0x1e, bytes.fromhex('df 02 25 02 12 1b ff 6c f6 0f 08'))
-m.mem_write(0x7c00, boot)
+from struct import pack, unpack
+import freedos_guest as guest
+from freedos_guest import get, setreg, word, far, put
 
 def probe():
     global sda, cds, sft, active, fallback, fail
@@ -194,90 +126,36 @@ def remote(fn):
         raise ValueError(hex(fn))
     setreg(EFLAGS=get('EFLAGS') & ~1)
 
-log = []
-def handler(cpu, n, unused):
-    ax, bx, cx, dx = map(get, ('AX','BX','CX','DX'))
-    ah, al = divmod(ax, 256)
-    ip = get('CS')*16 + get('IP')
-    log.append((hex(ip),hex(n),hex(ax)))
-    del log[:-3]
-    assert n != 0x24, 'unexpected critical error interrupt'
+
+def intercept(n, ax):
+    global done
     if n == 0xfe:
-        global done
         try:
             next(steps)
         except StopIteration:
             done = True
             m.emu_stop()
-        return
-    if active and n == 0x2f and ah == 0x11:
+        return True
+    if active and n == 0x2f and ax >> 8 == 0x11:
         remote(ax)
-        return
-    # Honor installed vectors, including BIOS calls chained via far calls.
-    stub = ip == 0xf0000+4*n+2
-    if not stub and far(4*n) != 0xf0000+4*n:
-        push(get('EFLAGS'))
-        push(get('CS'))
-        push(get('IP'))
-        setreg(EFLAGS=get('EFLAGS')&~0x300, CS=word(4*n+2), IP=word(4*n))
-        return
-    flags = (word(get('SS')*16+get('SP')+4) if stub else get('EFLAGS')) & ~1
-    if n == 0x13:
-        if dx & 255:
-            flags |= 1
-            setreg(AH=1)
-        elif ah in (2,3):
-            sector = ((cx>>8)*2+(dx>>8))*18+(cx&63)-1
-            p = get('ES')*16+bx
-            assert 0 <= sector < sector+al <= 2880
-            if ah == 2:
-                m.mem_write(p, bytes(disk[512*sector:512*(sector+al)]))
-            else:
-                disk[512*sector:512*(sector+al)] = m.mem_read(p,512*al)
-            setreg(AH=0)
-        elif ah == 8:
-            setreg(AX=0,BX=4,CX=0x4f12,DX=0x101,ES=0xf000,DI=0x78)
-        elif ah == 0x15:
-            setreg(AH=1)
-        elif ah in (0,1,4,0x16):
-            setreg(AH=0)
-        else:
-            flags |= 1
-            setreg(AH=1)
-    elif n == 0x10:
-        if ah == 0xf:
-            setreg(AX=0x5003,BH=0)
-        if ah == 3:
-            setreg(DX=0,CX=0x607)
-    elif n == 0x11:
-        setreg(AX=0x21)
-    elif n == 0x12:
-        setreg(AX=640)
-    elif n == 0x1a:
-        if ah == 4:
-            setreg(CX=0x2026,DX=0x1216)
-        else:
-            put(0x46c,word(0x46c)+1)
-            setreg(AX=0,CX=0,DX=word(0x46c))
-    elif n == 0x16:
-        put(0x46c,word(0x46c)+1)
-        flags |= 0x40
-        setreg(AX=0)
-    elif n == 0x15:
-        flags |= 1
-        setreg(AH=0x86)
-    elif n not in (0x2f,0x28,0x29,0x33):
-        raise ValueError(log[-1])
-    if stub:
-        put(get('SS')*16+get('SP')+4,flags)
-    else:
-        setreg(EFLAGS=flags)
+        return True
+    return False
 
-m.hook_add(u.UC_HOOK_INTR, handler)
+
+if not __debug__ or len(sys.argv) != 3:
+    raise SystemExit('Usage: python tests/guest_probe.py KERNEL.SYS FERRIC-DOS-PXE.IMG')
+files = [
+    (b'CONFIG  SYS', b'LASTDRIVE=Z\r\nSHELL=A:\\PROBE.COM\r\n'),
+    # INT FE yields to the fixture. INT 21 executes in FreeDOS, then loops.
+    (b'PROBE   COM', bytes.fromhex('cd fe cd 21 eb fa')),
+    (b'CHECK   TXT', b'FreeDOS test'),
+]
+m = guest.boot_guest(sys.argv[1], sys.argv[2], files, intercept)
+
 try:
     m.emu_start(0x7c00,0x1fffff,count=5000000)
 except Exception:
-    print('Last interrupts',log)
+    print('Last interrupts',guest.log)
     raise
-assert done, ('guest did not finish',log)
+assert done, ('guest did not finish',guest.log)
 print('PASS build 2046 boot, local control, N: geometry, file calls and errors')
