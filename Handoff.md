@@ -41,6 +41,7 @@ before starting it; leave the result here when you stop.
 
 | Date | Who | Step claimed | Branch | State |
 |---|---|---|---|---|
+| 2026-12-17 | Codex | timeout and safety audit | agent/codex/timeout-audit | released |
 | 2026-12-16 | Codex | RC8 binary role checks and kernel evidence | agent/codex/rc8-role-check | released |
 | 2026-12-16 | Codex | Pinned FreeDOS data layout evidence | agent/codex/kernel-layout | released |
 | 2026-12-16 | Codex | Booted FreeDOS prerequisite probe | agent/codex/guest-probe | released |
@@ -1080,3 +1081,25 @@ send-side partial frames and stale replies, possibly poll
 pacing against the attempt cap — is a contract-model change
 (§2 today ends the session on FF07) and waits for the
 owner's ruling, same as the read-amendment did.
+
+## 2026-12-17 - Codex - timeout and safety audit (bench only)
+
+Default build retains signed section 2. Proposed amendment for approval:
+on data send/receive only, FF07 with no progress may continue at the
+current byte cursor within the original deadline and call limit. Never
+resend a frame. No change to connect, close, FF09 or FF0A. Build only
+for bench with nasm -DBENCH_CONTINUE_TIMEOUT -f bin -o BENCH.COM src/fndrive.asm.
+
+Protected interrupt context, bounded path and reply copies, enlarged the
+private stack, corrected STATUS, refused unsafe unload and returned DOS
+errors for stale mapped SFTs. Added server diagnostics with sanitized
+control-line handling and UTF-8 logging.
+NASM 2.16.03, pytest -p no:faulthandler tests (46 passed), wire_review.py
+(6 passed). Old 086634c failed the extended mid-read, DF/STATUS and
+oversize tests. The opt-in build passed a byte-checked 5 MiB loopback
+read with split send and receive timeouts in the affected 8 KiB calls.
+Unicorn uses a mock FNSTACK and the real server. No QEMU or hardware
+qualification. No inference of the actual cause of the DOOM crash.
+
+- FNDRIVE.COM 15849 B SHA256 8365ea1a1370a6905beeb7a77fed81c6dbe5e5be435719fa2dda58834639014c
+- FNDBENCH.COM 15859 B SHA256 d9d23ad0c190d419b1a3e99162cf023b24f088eea19596fa0cdc314b1458b0f9

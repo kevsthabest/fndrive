@@ -235,9 +235,11 @@ hnd_table       times MAX_HANDLES * HND_STRIDE db 0
 ; Private stack. Redirector entry switches here so the caller's
 ; stack (often a game's) is never consumed by the session engine.
 ; The deepest chain (dispatch -> read/write -> xact -> transport ->
-; budget -> ticks) needs well under 200 bytes; 576 leaves margin
+; budget -> ticks) needs well under 200 bytes; 1536 leaves margin
 ; while keeping the resident image inside the 12 KB budget.
-stack_area      times 576 db 0
+handler_busy    db 0
+caller_eax      dd 0
+stack_area      times 1536 db 0
 stack_top:
 
 saved_sp        dw 0            ; kept adjacent: saved_sp/saved_ss
@@ -284,6 +286,12 @@ int2f_handler:
         ; the stub just switches stacks and lets it chain from there
         ; when the call is not ours. Push order is pusha, DS, ES so
         ; the saved frame matches the FR_* layout above.
+        cli
+        cmp     byte [cs:handler_busy], 0
+        jne     .chain
+        mov     byte [cs:handler_busy], 1
+        mov     [cs:caller_eax], eax
+        cld
         pusha
         push    ds
         push    es
@@ -296,11 +304,14 @@ int2f_handler:
         mov     sp, stack_top
         sti
         call    redir_dispatch
+        cli
         call    frame_writeback
         mov     ss, [cs:saved_ss]
         mov     sp, [cs:saved_sp]
         pop     es
         pop     ds
+        mov     eax, [cs:caller_eax]
+        mov     byte [cs:handler_busy], 0
         popa
         iret
 
@@ -321,6 +332,12 @@ int2f_handler:
         ; the caller's stack: they may take time (a session attach)
         ; but they never call DOS from here either — FNSTACK only.
         ; Same push order as the redirector path (see the FR_* layout).
+        cli
+        cmp     byte [cs:handler_busy], 0
+        jne     .chain
+        mov     byte [cs:handler_busy], 1
+        mov     [cs:caller_eax], eax
+        cld
         pusha
         push    ds
         push    es
@@ -333,11 +350,14 @@ int2f_handler:
         mov     sp, stack_top
         sti
         call    private_dispatch
+        cli
         call    frame_writeback
         mov     ss, [cs:saved_ss]
         mov     sp, [cs:saved_sp]
         pop     es
         pop     ds
+        mov     eax, [cs:caller_eax]
+        mov     byte [cs:handler_busy], 0
         popa
         iret
 .chain:
@@ -347,12 +367,22 @@ int2f_handler:
 ; used by the dispatch when a function is not ours. The saved frame
 ; is still on the caller's stack; restore it and jump.
 chain_onward:
+        cli
         call    frame_writeback
         mov     ss, [saved_ss]
         mov     sp, [saved_sp]
         pop     es
         pop     ds
+        mov     eax, [cs:caller_eax]
+        mov     byte [cs:handler_busy], 0
         popa
+        ; Restore the caller's direction and arithmetic flags for chaining.
+        push    bp
+        mov     bp, sp
+        push    word [ss:bp+6]
+        and     word [ss:bp-2], 0FCFFh
+        popf
+        pop     bp
         jmp     far [cs:old_int2f]
 
 ; frame_capture / frame_writeback: copy the 26-byte saved frame
@@ -530,6 +560,11 @@ tcp_send_all:
         call    fn_call
         pop     si
         pop     cx
+%ifdef BENCH_CONTINUE_TIMEOUT
+        ; Only resume this exact byte range. The original budget still applies.
+        cmp     ax, FN_TIMEOUT
+        je      .would_block
+%endif
         cmp     ax, FN_WOULDBLOCK
         je      .would_block
         test    ax, ax
@@ -607,6 +642,11 @@ tcp_recv_exact:
         call    fn_call
         pop     si
         pop     cx
+%ifdef BENCH_CONTINUE_TIMEOUT
+        ; Only resume this exact byte range. The original budget still applies.
+        cmp     ax, FN_TIMEOUT
+        je      .would_block
+%endif
         cmp     ax, FN_WOULDBLOCK
         je      .would_block
         test    ax, ax
@@ -1126,6 +1166,17 @@ xact:
         cmp     byte [rx_hdr+4], 2
         je      .error_reply
         ; --- success: receive the body to the caller's target ---
+        cmp     byte [xact_op], OP_DREAD
+        jne     .check_write
+        cmp     cx, [io_chunk]
+        ja      .framing_dead
+        jmp     .size_ok
+.check_write:
+        cmp     byte [xact_op], OP_DWRITE
+        jne     .size_ok
+        cmp     cx, 2
+        jne     .framing_dead
+.size_ok:
         test    cx, cx
         jz      .no_body
         push    cx
@@ -1142,6 +1193,12 @@ xact:
         pop     cx
         jc      .transport_dead
 .no_body:
+        cmp     byte [xact_op], OP_DWRITE
+        jne     .accepted
+        mov     ax, [rx_body]
+        cmp     ax, [io_chunk]
+        ja      .framing_dead
+.accepted:
         inc     dword [next_reqid]
         clc
         jmp     .out
@@ -1273,7 +1330,7 @@ io_chunk        dw 0
 ; DTA carries only the slot number (+1) and the slot lives here.
 ;   +0 cursor (dword)  +4 map slot  +5 state (0 free, 1 label
 ;   pending, 2 active)  +6 search attr  +7 pad  +8 pattern path (72)
-FND_STRIDE      equ 80
+FND_STRIDE      equ 8 + 130      ; same capacity as path_buf
 fnd_table       times 4 * FND_STRIDE db 0
 
 ; sda_base -> ES:DI = the Swappable Data Area
@@ -1305,11 +1362,18 @@ fname_to_buf:
         cmp     al, 25
         ja      .bad
         push    ax
+        mov     ch, 130
         add     si, 2
         cmp     byte [es:si], '\'
         jne     .copy
         inc     si
 .copy:
+        test    ch, ch
+        jnz     .room
+        pop     ax
+        jmp     .bad
+.room:
+        dec     ch
         mov     cl, [es:si]
         mov     [bx], cl
         inc     si
@@ -1581,7 +1645,20 @@ redir_dispatch:
         jmp     chain_onward
 .sft:
         call    lookup_handle
+        jnc     .known_sft
+        call    sft_ptr
+        mov     ax, [es:di+SFT_FLAGS]
+        test    ax, 8000h
+        jz      chain_onward_jmp
+        and     al, 1Fh
+        call    find_map
         jc      chain_onward_jmp
+        mov     ax, ERR_NOTREADY
+        cmp     byte [sess_state], 1
+        jne     .sft_dead
+        mov     ax, ERR_STALE
+        jmp     .sft_dead
+.known_sft:
         call    maybe_health
         jc      .sft_dead
         FRGET   ax, FR_AX
@@ -1747,13 +1824,20 @@ w_chdir:
         mov     si, di
         add     si, SDA_FNAME
         mov     di, path2_buf
+        mov     cx, 67          ; CDS includes drive, colon and terminator
 .stage:
         mov     al, [es:si]
         mov     [di], al
         inc     si
         inc     di
         test    al, al
-        jnz     .stage
+        jz      .fits
+        loop    .stage
+        pop     es
+        pop     di
+        pop     si
+        jmp     .notdir
+.fits:
         ; CDS path := staged absolute name
         les     di, [bx+92]
         mov     si, path2_buf
@@ -3100,6 +3184,7 @@ pv_status:
         mov     [es:di+1], al
         mov     ax, [generation]
         mov     [es:di+2], ax
+        mov     dx, di
         add     di, 4
         mov     bx, map_table
         mov     cx, MAX_MAP
@@ -3109,7 +3194,10 @@ pv_status:
         mov     [es:di], al
         cmp     al, 0FFh
         je      .free_rec
-        inc     byte [es:di-3]          ; mapped count (at +1 overall)
+        push    di
+        mov     di, dx
+        inc     byte [es:di+1]
+        pop     di
         mov     al, [bx+1]
         mov     [es:di+1], al
         mov     al, [bx+2]
@@ -4207,6 +4295,14 @@ cmd_unload:
         call    resident_present
         jc      .notloaded
         mov     [res_seg], ax
+        ; Refuse before changing resident state if a later TSR owns the vector.
+        mov     ax, 352Fh
+        int     21h
+        mov     ax, es
+        cmp     ax, [res_seg]
+        jne     .fail
+        cmp     bx, int2f_handler
+        jne     .fail
         mov     ax, 1100h + PV_UNLOAD
         mov     bx, PV_SIG_BX
         mov     cx, PV_SIG_CX

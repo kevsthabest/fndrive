@@ -333,7 +333,13 @@ class Dos:
         addr, req = self._req()
         (_size, _timeout, _lport, pport, ip1, ip2, ip3, ip4,
          data_off, data_seg, capacity, _actual, _cb_off, _cb_seg) = req
+        if 0x20 <= al <= 0x23:
+            assert self.get("BX") == self.fn_token and _size == 24
+            assert 0 <= _timeout <= 32767
+            if al != 0x20:
+                assert self.get("CX") == 7
         if al in (0x21, 0x22):
+            assert _timeout > 0
             # FNSTACK tcp.S validates the data pointer with a
             # 16-bit add and rejects on carry: capacity 0, or
             # offset + capacity reaching 0x10000 (equality
@@ -344,6 +350,13 @@ class Dos:
             if capacity == 0 or data_off + capacity >= 0x10000:
                 self.put("AX", 0xFF03)              # invalid argument
                 return
+        if al in getattr(self, "split_timeout", {}):
+            if self.split_timeout[al]:
+                del self.split_timeout[al]
+                self.put("AX", 0xFF07)
+                return
+            self.split_timeout[al] = True
+            capacity = min(capacity, 3)
         if al == 0x20:                              # TCP connect
             self._send_stream.clear()
             self._recv_stream.clear()
@@ -467,7 +480,9 @@ def start_server(workspace, port=0):
         },
         "audit_log": str(workspace["audit"]),
     }
-    return module.DriveServer(config).start()
+    server = module.DriveServer(config).start()
+    server.session_class = module.Session
+    return server
 
 
 def cfg_files(port):
@@ -881,3 +896,71 @@ def test_mid_read_transport_failure_returns_error(booted):
     assert block[0] == 2                        # session FAILED
     le_fn, le_op = struct.unpack_from("<HB", block, 84)
     assert le_fn == 0xFF07 and le_op == 0x12    # timeout, on DREAD
+
+    dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=1)
+    assert dos.get("EFLAGS") & 1 and dos.get("AX") == 0x15
+
+
+def test_status_preserves_df_eax_and_counts_both_maps(booted):
+    dos, _, _ = booted
+    from unicorn.x86_const import UC_X86_REG_EAX
+    dos.uc.reg_write(UC_X86_REG_EAX, 0xABC00000)
+    dos.put("EFLAGS", dos.get("EFLAGS") | 0x400)
+    dos.put("BX", 0x4644)
+    dos.call_redirector(0x11F3, es=0x8000, di=0, cx=0x5256)
+    assert dos.uc.reg_read(UC_X86_REG_EAX) >> 16 == 0xABC0
+    assert dos.get("EFLAGS") & 0x400
+    block = dos.uc.mem_read(lin(0x8000, 0), 88)
+    assert block[1] == 2 and block[12:18] == b"GAMES\0"
+
+
+def test_read_rejects_oversized_reply_before_dta_write(booted, monkeypatch):
+    dos, server, _ = booted
+    set_sda_name(dos, r"N:\HELLO.TXT")
+    reset_sft(dos, mode=0)
+    dos.call_redirector(0x1116, es=SFT_SEG, di=0)
+    monkeypatch.setattr(server.session_class, "op_dread", lambda *args: b"ab")
+    dos.uc.mem_write(lin(DTA_SEG, 0), b"--")
+    dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=1)
+    assert dos.get("EFLAGS") & 1 and dos.get("AX") == 0x1F  # framing error
+    assert dos.uc.mem_read(lin(DTA_SEG, 0), 2) == b"--"
+
+
+def test_bench_timeout_resumes_partial_frame(workspace, monkeypatch, tmp_path):
+    import subprocess
+    out = tmp_path / "BENCH.COM"
+    subprocess.run(["nasm", "-DBENCH_CONTINUE_TIMEOUT", "-f", "bin",
+                    "-o", out, ROOT / "src" / "fndrive.asm"], check=True)
+    monkeypatch.setitem(globals(), "COM", out)
+    server = start_server(workspace)
+    try:
+        dos = Dos(server.port, cfg_files(server.port))
+        dos.run_program(TSR_SEG, " LOAD")
+        set_sda_name(dos, r"N:\HELLO.TXT")
+        reset_sft(dos)
+        dos.call_redirector(0x1116, es=SFT_SEG, di=0)
+        dos.split_timeout = {0x21: False, 0x22: False}
+        dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=100)
+        assert not dos.split_timeout
+        assert not dos.get("EFLAGS") & 1
+        assert dos.uc.mem_read(lin(DTA_SEG, 0), 18) == b"Hello, FerricNet!\n"
+
+        # Cross both hardware failure offsets with a non-repeating file.
+        import random
+        pattern = random.Random(2046).randbytes(5 * 1024 * 1024)
+        (workspace["games"] / "SOAK.BIN").write_bytes(pattern)
+        dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+        set_sda_name(dos, r"N:\SOAK.BIN")
+        reset_sft(dos)
+        dos.call_redirector(0x1116, es=SFT_SEG, di=0)
+        for offset in range(0, len(pattern), 8192):
+            if offset in (158 * 8192, 288 * 8192):
+                dos.split_timeout = {0x21: False, 0x22: False}
+            dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=8192)
+            assert not dos.get("EFLAGS") & 1 and dos.get("CX") == 8192
+            assert not dos.split_timeout
+            assert dos.uc.mem_read(lin(DTA_SEG, 0), 8192) == pattern[offset:offset+8192]
+        dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=8192)
+        assert not dos.get("EFLAGS") & 1 and dos.get("CX") == 0
+    finally:
+        server.stop()

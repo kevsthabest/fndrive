@@ -459,15 +459,13 @@ class Session:
             self.conn.sendall(BANNER)
             self.line_phase()
             self.binary_phase()
-        except (FramingError, ConnectionError, OSError) as exc:
-            # A dead session used to end silently here, which made
-            # the server look innocent in every post-mortem while
-            # the client failed alone (2026-12-17 hardware run:
-            # three session deaths, empty server log). Record why
-            # it ended: the exception, the last request in, and
-            # the last reply out.
+        except Exception as exc:
+            # Never include arbitrary exception text from control lines or keys.
+            detail = str(exc) if isinstance(exc, FramingError) else ""
+            if isinstance(exc, OSError):
+                detail = f"errno={exc.errno}"
             self.server.audit(
-                f"SESSION END {type(exc).__name__}: {exc} "
+                f"SESSION END {type(exc).__name__}: {detail} "
                 f"last_req={self.next_request - 1} "
                 f"last_op={self.last_op:02X} "
                 f"last_reply={self.last_reply} "
@@ -479,11 +477,17 @@ class Session:
             except OSError:
                 pass
 
+    def ascii_line(self):
+        try:
+            return self.read_line().decode("ascii").strip()
+        except UnicodeDecodeError:
+            raise FramingError("non-ASCII control line") from None
+
     def line_phase(self):
         # AUTH: exactly one attempt. The key identifies the role by
         # matching a configured profile; a mismatch closes the session
         # so a wrong key learns nothing beyond the refusal itself.
-        line = self.read_line().decode("ascii", "strict").strip()
+        line = self.ascii_line()
         parts = line.split(" ")
         role = None
         if len(parts) == 3 and parts[0] == "AUTH" and parts[1] == "test":
@@ -494,12 +498,12 @@ class Session:
         self.role = role
         self.send_line("200 Accepted")
 
-        line = self.read_line().decode("ascii", "strict").strip()
+        line = self.ascii_line()
         if line != "ROLE":
             raise FramingError("expected ROLE")
         self.send_line(f"200 {self.role}")
 
-        line = self.read_line().decode("ascii", "strict").strip()
+        line = self.ascii_line()
         parts = line.split(" ")
         if len(parts) != 5 or parts[0] != "DRIVE" or parts[1] != "1":
             raise FramingError("expected DRIVE 1")
@@ -608,6 +612,7 @@ class Session:
         except DriveError as err:
             return b"", err.status
         except OSError as exc:
+            self.server.audit(f"STORAGE op={opcode:02X} errno={exc.errno}")
             return b"", storage_error(exc, ERR_GENERAL).status
 
     # -- session verbs --
@@ -1038,8 +1043,14 @@ class DriveServer:
             return
         stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
         with self._audit_lock:
-            with open(self.audit_path, "a", encoding="ascii") as log:
-                log.write(f"{stamp} {message}\n")
+            try:
+                with open(self.audit_path, "a", encoding="utf-8", errors="replace") as log:
+                    log.write(f"{stamp} {message}\n")
+            except OSError as exc:
+                try:
+                    print(f"audit unavailable errno={exc.errno} {ascii(message)}", file=sys.stderr)
+                except OSError:
+                    pass
 
     def start(self):
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1058,14 +1069,27 @@ class DriveServer:
                 conn, addr = self._sock.accept()
             except socket.timeout:
                 continue
-            except OSError:
-                break
+            except OSError as exc:
+                if self._stopping.is_set():
+                    break
+                self.audit(f"ACCEPT failed errno={exc.errno}")
+                self._stopping.wait(0.25)
+                continue
             # One request in flight at a time, answered immediately:
             # Nagle coalescing can only add delay here, never save
             # a segment worth sending.
-            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            if addr[0] not in self.allow:
-                conn.close()
+            try:
+                if addr[0] not in self.allow:
+                    self.audit(f"REFUSED peer={addr[0]}")
+                    conn.close()
+                    continue
+                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError as exc:
+                self.audit(f"SETUP failed errno={exc.errno}")
+                try:
+                    conn.close()
+                except OSError:
+                    pass
                 continue
             with self._counter_lock:
                 self._active += 1

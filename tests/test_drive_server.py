@@ -183,6 +183,16 @@ class DriveServerTests(unittest.TestCase):
         self.addCleanup(client.close)
         return client
 
+    def test_invalid_control_line_is_logged_without_raw_bytes(self):
+        with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock:
+            sock.recv(128)
+            sock.sendall(b"AUTH discard-secret\xff\r\n")
+            self.assertEqual(sock.recv(1), b"")
+        log = self.audit.read_text("utf-8")
+        self.assertIn("SESSION END FramingError: non-ASCII control line", log)
+        self.assertNotIn("discard-secret", log)
+        self.client()
+
     # -- session transition --
 
     def test_wrong_key_refused_and_no_second_attempt(self):
