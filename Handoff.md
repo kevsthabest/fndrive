@@ -74,6 +74,71 @@ db960f3) and authorized Phase 1 in the FNDRIVE seat chat on
 - No merge to `main` is implied by this ruling; branch discipline
   stands.
 
+## Phase 1 slice 1a — host drive-session server (2026-12-17)
+
+Built by the FNDRIVE seat directly (the runtime execution-risk flag
+for this script-bearing stage was cleared by the owner's typed yes in
+the seat chat; a first subagent dispatch stopped on that flag before
+writing anything, and its prepared design was adopted).
+
+Deliverables on this branch:
+
+- `server/drive_server.py` — stdlib-only, cross-platform host server
+  implementing the signed contract exactly: dedicated drive banner
+  and line phase (single AUTH attempt against configured RC8-style
+  role profiles, ROLE, DRIVE 1 binary transition), 16-byte framing
+  with sequenced request IDs and close-on-framing-error, and all
+  Phase 1 verbs (ATTACH/DETACH/HEALTH, DOPEN/DCREATE/DREAD/DWRITE/
+  DSEEK/DCLOSE/DSTAT/DFIND/DMKDIR/DRMDIR/DREN/DDEL/DATTR/DFREE).
+  Policy is enforced server-side per SPEC §5.4: source allowlist
+  before AUTH, per-alias role grants, publisher-only mutation ceiling
+  intersected with workspace mode and recomputed on every mutation
+  (13h), policy-blocked paths 05h, traversal/device/absolute names
+  rejected, symlink escapes confined, invalid-8.3 and case-colliding
+  names hidden and counted (ATTACH snapshot), audit log for
+  attach/detach/writes with no key material. HEALTH returns the exact
+  125-byte RC8 line under the contract's host convention (rx/tx =
+  application frames modulo 65536 sampled before the reply, zeros for
+  unavailable measurements).
+- `server/workspaces.example.json` + `server/README.md` — Owner-style
+  configuration (alias → folder + mode + grants).
+- `tests/test_drive_server.py` — 17 socket-level tests through an
+  independent contract client: session transition and wrong-key
+  refusal with no second attempt, attach of all three aliases with
+  hidden count, ungranted alias 05h, HEALTH shape (125 bytes, 13
+  uppercase hex words), full verb round-trip incl. create taken=2,
+  seek-from-end, flush-then-close, stale handle 06h, find exhaustion
+  12h, reader mutation 13h, read-only workspace refusing publisher,
+  traversal/device paths 05h, missing file 02h, detach-with-live-
+  handle refusal, DATTR get/set, framing-error connection close, and
+  audit-log contents (asserting the key never appears in it).
+
+Verification: `python -m unittest discover -s tests` — 17 passed;
+the pre-existing `tests/wire_review.py` fixtures also pass (6).
+Nothing DOS-side yet; no hardware touched.
+
+Contract ambiguities flagged (choices made, open for review — none
+silently widened):
+
+1. DRIVE 1 acceptance set is unspecified in the contract; the server
+   accepts code pages 437/850 and DOS major 7.
+2. ATTACH `hidden` count scope: implemented as a bounded whole-tree
+   snapshot at attach (STATUS language supports the snapshot reading).
+3. DFREE geometry: synthesized 512-byte sectors × 8, cluster counts
+   clamped to the u16 fields with free ≤ total; the contract's
+   per-version clamp question stays open.
+4. DATTR set fidelity: only the read-only bit has a host
+   representation (mode bits); the resulting attribute is recomputed
+   from host state (archive reported for regular files), per the
+   contract's reply shape.
+5. DFIND attribute filtering: DOS find semantics — entries carrying
+   hidden/system/directory bits surface only when the search attr
+   requests that class.
+
+Next slice: 1b, the DOS redirector (FNDRIVE.COM) against FNSTACK's
+D7 contract and the pinned build-2046 kernel; its guest and hardware
+stages return to the owner for a go as they arise.
+
 ## Historical preparatory survey — FerricNet server source (2026-12-16)
 
 Surveyed firsthand by reading text only: `kevsthabest/dynabook-agentd`

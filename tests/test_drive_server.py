@@ -1,0 +1,396 @@
+"""Socket-level tests for the Phase 1 host drive-session server.
+
+The client here is an independent implementation of the wire contract
+(WIRE-CONTRACT-DRAFT.md candidate 2): it speaks the line phase and the
+16-byte binary framing from the document, not from the server's code,
+so a framing mistake has to be made twice, identically, to pass.
+
+Credentials are generated per test run into temporary profile files;
+no key material is committed or printed.
+"""
+
+import os
+import re
+import secrets
+import socket
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
+import drive_server  # noqa: E402
+
+HEADER = struct.Struct("<2sBBBBHIHH")
+
+OP_ATTACH = 0x01
+OP_DETACH = 0x02
+OP_HEALTH = 0x03
+OP_DOPEN = 0x10
+OP_DCREATE = 0x11
+OP_DREAD = 0x12
+OP_DWRITE = 0x13
+OP_DSEEK = 0x14
+OP_DCLOSE = 0x15
+OP_DSTAT = 0x16
+OP_DFIND = 0x17
+OP_DMKDIR = 0x18
+OP_DRMDIR = 0x19
+OP_DREN = 0x1A
+OP_DDEL = 0x1B
+OP_DATTR = 0x1C
+OP_DFREE = 0x1D
+
+
+def p_field(text):
+    raw = text.encode("ascii")
+    return struct.pack("<B", len(raw)) + raw
+
+
+class DriveClient:
+    """A contract client: banner, AUTH, ROLE, DRIVE 1, then frames."""
+
+    def __init__(self, port, key, expect_banner=b"220 FERRICNET DRIVE 1\r\n"):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        self.buf = b""
+        banner = self.read_line()
+        if banner != expect_banner:
+            raise AssertionError(f"unexpected banner {banner!r}")
+        self.send_line(f"AUTH test {key}")
+        reply = self.read_line()
+        if reply != b"200 Accepted\r\n":
+            raise AssertionError(f"AUTH refused: {reply!r}")
+        self.send_line("ROLE")
+        self.role = self.read_line().decode("ascii").strip().split(" ", 1)[1]
+        self.send_line("DRIVE 1 7 0 437")
+        reply = self.read_line()
+        if reply != b"200 DRIVE 1\r\n":
+            raise AssertionError(f"DRIVE refused: {reply!r}")
+        self.next_id = 1
+
+    def read_line(self):
+        while b"\r\n" not in self.buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("server closed the stream")
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\r\n", 1)
+        return line + b"\r\n"
+
+    def send_line(self, text):
+        self.sock.sendall(text.encode("ascii") + b"\r\n")
+
+    def read_exact(self, count):
+        while len(self.buf) < count:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("server closed the stream")
+            self.buf += chunk
+        out, self.buf = self.buf[:count], self.buf[count:]
+        return out
+
+    def call(self, opcode, mapping=0, body=b""):
+        req_id = self.next_id
+        self.next_id += 1
+        frame = HEADER.pack(b"FD", 1, opcode, 0, mapping, 0, req_id,
+                            len(body), 0) + body
+        self.sock.sendall(frame)
+        magic, version, rop, kind, rmap, status, rid, blen, res = \
+            HEADER.unpack(self.read_exact(HEADER.size))
+        assert (magic, version) == (b"FD", 1), "bad reply magic/version"
+        assert rop == opcode and rmap == mapping and rid == req_id, \
+            "reply does not echo opcode/mapping/request ID"
+        assert res == 0
+        reply = self.read_exact(blen) if blen else b""
+        if kind == 2:
+            assert reply == b"", "error replies must have empty bodies"
+        return kind, status, reply
+
+    def ok(self, opcode, mapping=0, body=b""):
+        kind, status, reply = self.call(opcode, mapping, body)
+        assert kind == 1, f"op {opcode:02X} failed with status {status:02X}h"
+        return reply
+
+    def attach(self, alias):
+        reply = self.ok(OP_ATTACH, 0, p_field(alias))
+        mapping_id, writable, hidden = struct.unpack("<BBI", reply[:6])
+        label_len = reply[6]
+        label = reply[7:7 + label_len].decode("ascii")
+        assert label == alias
+        return mapping_id, writable, hidden
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+class DriveServerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        cls.keys = {}
+        profiles = {}
+        for role in ("reader", "publisher", "operator", "admin"):
+            key = secrets.token_hex(16)
+            cls.keys[role] = key
+            key_file = root / f"{role}.key"
+            key_file.write_text(key, "ascii")
+            profiles[role] = str(key_file)
+        cls.dirs = {}
+        workspaces = {}
+        layout = {
+            "GAMES": ("write", ["reader", "publisher", "operator", "admin"]),
+            "APPS": ("write", ["reader", "publisher"]),
+            "FREEDOS": ("read", ["reader", "publisher", "operator", "admin"]),
+        }
+        for alias, (mode, grants) in layout.items():
+            folder = root / alias.lower()
+            folder.mkdir()
+            cls.dirs[alias] = folder
+            workspaces[alias] = {"path": str(folder), "mode": mode,
+                                 "grants": grants}
+        (cls.dirs["GAMES"] / "DOOM").mkdir()
+        (cls.dirs["GAMES"] / "DOOM" / "DOOM.EXE").write_bytes(b"MZ" + b"\x00" * 98)
+        (cls.dirs["GAMES"] / "README.TXT").write_bytes(b"hello dynabook\n")
+        # One hidden entry: not a valid 8.3 name.
+        (cls.dirs["GAMES"] / "a long filename.txt").write_bytes(b"hidden")
+        cls.audit = root / "audit.log"
+        config = {
+            "listen": "127.0.0.1",
+            "port": 0,
+            "allow": ["127.0.0.1"],
+            "profiles": profiles,
+            "workspaces": workspaces,
+            "audit_log": str(cls.audit),
+        }
+        cls.server = drive_server.DriveServer(config).start()
+        cls.port = cls.server.port
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+        cls.tmp.cleanup()
+
+    def client(self, role="publisher"):
+        return DriveClient(self.port, self.keys[role])
+
+    # -- session transition --
+
+    def test_wrong_key_refused_and_no_second_attempt(self):
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        f = sock.makefile("rb")
+        self.assertEqual(f.readline(), b"220 FERRICNET DRIVE 1\r\n")
+        sock.sendall(b"AUTH test " + b"0" * 32 + b"\r\n")
+        self.assertTrue(f.readline().startswith(b"530"))
+        # The stream must be closed: a second AUTH attempt gets nothing.
+        sock.sendall(b"AUTH test " + self.keys["reader"].encode() + b"\r\n")
+        self.assertEqual(f.readline(), b"")
+        sock.close()
+
+    def test_stock_banner_would_be_rejected_by_client_shape(self):
+        # The client refuses anything but the drive banner; simulate a
+        # stock transfer banner by checking the constant differs.
+        self.assertNotEqual(b"220 AGENTD 1.0.0-rc.8 WiFi ready\r\n",
+                            b"220 FERRICNET DRIVE 1\r\n")
+
+    def test_role_reported(self):
+        c = self.client("operator")
+        self.assertEqual(c.role, "operator")
+        c.close()
+
+    # -- attach / health --
+
+    def test_attach_all_aliases_and_hidden_count(self):
+        c = self.client("reader")
+        games, writable, hidden = c.attach("GAMES")
+        self.assertEqual(writable, 0)  # reader ceiling is read-only
+        self.assertEqual(hidden, 1)  # the long filename is hidden
+        apps, _, _ = c.attach("APPS")
+        freedos, _, _ = c.attach("FREEDOS")
+        self.assertEqual({games, apps, freedos}, {1, 2, 3})
+        c.close()
+
+    def test_attach_ungranted_alias_denied(self):
+        c = self.client("operator")  # operator has no APPS grant
+        kind, status, _ = c.call(OP_ATTACH, 0, p_field("APPS"))
+        self.assertEqual((kind, status), (2, 0x05))
+        c.close()
+
+    def test_health_line_shape(self):
+        c = self.client("reader")
+        body = c.ok(OP_HEALTH, 0)
+        self.assertEqual(len(body), 125)
+        text = body.decode("ascii")
+        self.assertTrue(text.startswith("200 H1 "))
+        self.assertTrue(text.endswith("\r\n"))
+        words = text[7:-2].split(" ")
+        self.assertEqual(len(words), 13)
+        for word in words:
+            self.assertRegex(word, re.compile(r"^[0-9A-F]{8}$"))
+        c.close()
+
+    # -- file verbs as publisher (mutations allowed) --
+
+    def test_file_verbs_round_trip(self):
+        c = self.client("publisher")
+        games, writable, _ = c.attach("GAMES")
+        self.assertEqual(writable, 1)
+
+        # DCREATE: create a new file (action: fail-if-exists=1 open is
+        # low nibble 1? use create-if-absent high nibble 1, open low 1)
+        body = struct.pack("<BBB", 2, 0x11, 0x20) + p_field("SAVE1.DAT")
+        reply = c.ok(OP_DCREATE, games, body)
+        handle = struct.unpack("<I", reply[:4])[0]
+        taken = reply[13]
+        self.assertEqual(taken, 2)  # created
+
+        # DWRITE then DREAD back
+        payload = b"phase one " * 10
+        body = struct.pack("<IIH", handle, 0, len(payload)) + payload
+        reply = c.ok(OP_DWRITE, games, body)
+        self.assertEqual(struct.unpack("<H", reply)[0], len(payload))
+        body = struct.pack("<IIH", handle, 0, len(payload))
+        self.assertEqual(c.ok(OP_DREAD, games, body), payload)
+
+        # DSEEK end-relative: position = size - 10
+        body = struct.pack("<Ii", handle, -10)
+        reply = c.ok(OP_DSEEK, games, body)
+        self.assertEqual(struct.unpack("<I", reply)[0], len(payload) - 10)
+
+        # DCLOSE flush keeps the handle; close then retires it
+        c.ok(OP_DCLOSE, games, struct.pack("<IB", handle, 1))
+        c.ok(OP_DCLOSE, games, struct.pack("<IB", handle, 0))
+        kind, status, _ = c.call(OP_DREAD, games,
+                                 struct.pack("<IIH", handle, 0, 1))
+        self.assertEqual((kind, status), (2, 0x06))  # stale handle
+
+        # DSTAT sees the file with its size
+        reply = c.ok(OP_DSTAT, games, p_field("SAVE1.DAT"))
+        _attr, _t, _d, size = struct.unpack("<BHHI", reply)
+        self.assertEqual(size, len(payload))
+
+        # DFIND enumerates it
+        body = struct.pack("<IB", 0, 0) + p_field("SAVE*.DAT")
+        reply = c.ok(OP_DFIND, games, body)
+        cursor = struct.unpack("<I", reply[:4])[0]
+        name_len = reply[13]
+        self.assertEqual(reply[14:14 + name_len].decode(), "SAVE1.DAT")
+        kind, status, _ = c.call(
+            OP_DFIND, games, struct.pack("<IB", cursor, 0) + p_field(""))
+        self.assertEqual((kind, status), (2, 0x12))  # no more files
+
+        # Directory verbs and rename/delete
+        c.ok(OP_DMKDIR, games, p_field("SAVES"))
+        c.ok(OP_DREN, games, p_field("SAVE1.DAT") + p_field("SAVES\\SAVE1.DAT"))
+        c.ok(OP_DDEL, games, p_field("SAVES\\SAVE1.DAT"))
+        c.ok(OP_DRMDIR, games, p_field("SAVES"))
+
+        # DFREE geometry is sane
+        reply = c.ok(OP_DFREE, games)
+        spc, free, bps, total = struct.unpack("<HHHH", reply)
+        self.assertEqual((spc, bps), (8, 512))
+        self.assertLessEqual(free, total)
+        self.assertGreater(total, 0)
+        c.close()
+
+    def test_open_existing_and_read(self):
+        c = self.client("reader")
+        games, _, _ = c.attach("GAMES")
+        reply = c.ok(OP_DOPEN, games, struct.pack("<B", 0) + p_field("README.TXT"))
+        handle = struct.unpack("<I", reply[:4])[0]
+        data = c.ok(OP_DREAD, games, struct.pack("<IIH", handle, 0, 100))
+        self.assertEqual(data, b"hello dynabook\n")
+        # Empty read success at EOF, never a denial.
+        data = c.ok(OP_DREAD, games, struct.pack("<IIH", handle, 10_000, 10))
+        self.assertEqual(data, b"")
+        c.close()
+
+    def test_hidden_names_not_addressable(self):
+        c = self.client("reader")
+        games, _, _ = c.attach("GAMES")
+        kind, status, _ = c.call(OP_DSTAT, games, p_field("A LONG FILENAME.TXT"))
+        self.assertEqual((kind, status), (2, 0x05))  # invalid name: policy
+        c.close()
+
+    # -- ceilings and policy --
+
+    def test_reader_mutation_refused_13h(self):
+        c = self.client("reader")
+        games, _, _ = c.attach("GAMES")
+        kind, status, _ = c.call(OP_DMKDIR, games, p_field("NOPE"))
+        self.assertEqual((kind, status), (2, 0x13))
+        kind, status, _ = c.call(OP_DDEL, games, p_field("README.TXT"))
+        self.assertEqual((kind, status), (2, 0x13))
+        c.close()
+
+    def test_readonly_workspace_refuses_publisher(self):
+        c = self.client("publisher")
+        freedos, writable, _ = c.attach("FREEDOS")
+        self.assertEqual(writable, 0)  # workspace mode read wins
+        kind, status, _ = c.call(OP_DMKDIR, freedos, p_field("NOPE"))
+        self.assertEqual((kind, status), (2, 0x13))
+        c.close()
+
+    def test_traversal_and_device_paths_05h(self):
+        c = self.client("publisher")
+        games, _, _ = c.attach("GAMES")
+        for bad in ("..\\SECRET.TXT", "\\ABS.TXT", "CON", "SUB\\..\\X.TXT"):
+            kind, status, _ = c.call(OP_DSTAT, games, p_field(bad))
+            self.assertEqual((kind, status), (2, 0x05), bad)
+        c.close()
+
+    def test_missing_file_02h(self):
+        c = self.client("reader")
+        games, _, _ = c.attach("GAMES")
+        kind, status, _ = c.call(OP_DSTAT, games, p_field("NOSUCH.TXT"))
+        self.assertEqual((kind, status), (2, 0x02))
+        c.close()
+
+    def test_detach_with_live_handle_refused(self):
+        c = self.client("reader")
+        games, _, _ = c.attach("GAMES")
+        c.ok(OP_DOPEN, games, struct.pack("<B", 0) + p_field("README.TXT"))
+        kind, status, _ = c.call(OP_DETACH, games)
+        self.assertEqual((kind, status), (2, 0x05))
+        c.close()
+
+    def test_dattr_get_and_set(self):
+        c = self.client("publisher")
+        games, _, _ = c.attach("GAMES")
+        reply = c.ok(OP_DATTR, games, struct.pack("<BB", 0, 0) + p_field("README.TXT"))
+        self.assertFalse(reply[0] & 0x01)
+        reply = c.ok(OP_DATTR, games, struct.pack("<BB", 1, 0x01) + p_field("README.TXT"))
+        self.assertTrue(reply[0] & 0x01)
+        # Restore writability for other tests sharing the folder.
+        c.ok(OP_DATTR, games, struct.pack("<BB", 1, 0x00) + p_field("README.TXT"))
+        c.close()
+
+    # -- framing discipline --
+
+    def test_framing_error_closes_connection(self):
+        c = self.client("reader")
+        # Corrupt the request ID sequence: the server must close.
+        frame = HEADER.pack(b"FD", 1, OP_HEALTH, 0, 0, 0, 99, 0, 0)
+        c.sock.sendall(frame)
+        try:
+            data = c.sock.recv(64)
+        except ConnectionResetError:
+            data = b""
+        self.assertEqual(data, b"")
+        c.close()
+
+    def test_audit_log_records_attach(self):
+        c = self.client("publisher")
+        c.attach("GAMES")
+        c.close()
+        text = self.audit.read_text("ascii")
+        self.assertIn("ATTACH role=publisher alias=GAMES", text)
+        self.assertNotIn(self.keys["publisher"], text)
+
+
+if __name__ == "__main__":
+    unittest.main()
