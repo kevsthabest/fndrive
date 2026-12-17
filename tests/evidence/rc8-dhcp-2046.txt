@@ -1,0 +1,13 @@
+reader PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+PASS reader DHCP, lease handoff, consumption and shutdown
+publisher PASS ROLE, PWD, HEALTH, MKDIR 200 Created
+PASS publisher DHCP, lease handoff, consumption and shutdown
+operator PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+PASS operator DHCP, lease handoff, consumption and shutdown
+admin PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+PASS admin DHCP, lease handoff, consumption and shutdown
+PASS existing FNLEASE.DAT preserved, neither service launched
+REPRO stock batch attempted FNMGMT without FNLEASE.COM, service refused startup
+PASS proposed guard stopped before missing FNLEASE.COM and FNMGMT.COM
+reader PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+PASS proposed guard permits normal reader startup and shutdown

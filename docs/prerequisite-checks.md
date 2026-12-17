@@ -258,3 +258,44 @@ packet driver and network peer remain simulated. The test covers the
 static lease launch path only. It does not exercise DHCP, the actual
 ATHPKT status utility, hardware callbacks or the DynaBook profile.
 The earlier startup failure did not reproduce under these conditions.
+
+## RC8 management DHCP in FreeCOM, 2026-12-17
+
+[Guest results](../tests/evidence/rc8-dhcp-2046.txt)
+
+```text
+python tests/rc8_dhcp.py KERNEL.SYS FERRIC-DOS-PXE.IMG RC8_FERRIC_NET_DIR
+```
+
+Use the same inputs as the static FreeCOM trial, plus dos/FNLEASE.COM
+SHA-256 `29ac072a90adf475d7c68c79bc4daa44302b607a058b098f1ecd0de8535099ee`.
+The guest has neither MTCPCFG nor LEASE.CFG. The fixture answers
+DISCOVER and REQUEST in memory with an OFFER and ACK on the test
+subnet. No packets leave the emulator. Each normal boot checks
+that FNLEASE relinquishes the packet handles and leaves a nonempty
+FNLEASE.DAT before FNMGMT executes with the /DHCP tail. FNMGMT
+must consume that file before READY and release both handles on exit.
+
+All four roles passed the stock batch path, including the authenticated
+checks and MKDIR policy. A separate boot with an existing FNLEASE.DAT
+stopped before either executable ran and preserved its contents.
+
+### Missing helper finding for FerricNet
+
+With FNLEASE.COM deliberately omitted, FreeCOM 0.86 printed a bad
+command message, then executed FNMGMT.COM despite the batch file's
+ERRORLEVEL check. FNMGMT refused startup and released the handles.
+This case never reached READY. It does not explain a failure after READY.
+
+Proposed FerricNet change inside MGMT.BAT after the DHCP label,
+immediately before the existing FNLEASE.DAT check.
+
+```bat
+IF NOT EXIST FNLEASE.COM GOTO FAIL
+```
+
+Two guest-only trials added that line in memory. The missing-helper
+case went to FAIL before either executable ran. The complete reader
+profile still reached READY and shut down normally. No release files
+were edited. The real ATHPKT driver, access point and live management
+qualification remain outside these tests.

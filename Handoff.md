@@ -38,7 +38,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-16 | Codex | RC8 roles under booted FreeDOS | agent/codex/rc8-guest | released |
 | 2026-12-16 | Codex | Post-FNWIFI management guest recheck | agent/codex/rc8-relaunch | released |
 | 2026-12-17 | Codex | RC8 FreeCOM batch startup | agent/codex/rc8-freecom | released |
-| 2026-12-17 | Codex | RC8 FreeCOM management DHCP | agent/codex/rc8-dhcp | claimed |
+| 2026-12-17 | Codex | RC8 FreeCOM management DHCP | agent/codex/rc8-dhcp | released |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
@@ -229,3 +229,16 @@ the static lease guest setup. Prior suites passed again.
 
 Physical RC8 role and post-FNWIFI confirmation with real ATHPKT
 remain open. No hardware changes, host decision or wire sign-off.
+
+## 2026-12-17 — Codex — RC8 management DHCP guest recheck
+
+[Procedure, finding and proposed patch](docs/prerequisite-checks.md).
+All four roles passed stock MGMT.BAT DHCP in FreeCOM 0.86. Existing
+FNLEASE.DAT preserved. When FNLEASE.COM was missing, FreeCOM still
+launched FNMGMT, which stopped before READY. Inserting IF NOT EXIST
+FNLEASE.COM GOTO FAIL before the lease-file check prevented that
+launch and preserved successful reader startup in two guest trials.
+FerricNet should review the one-line guard. No RC8 kit changes.
+
+Static batch, relaunch, direct, role, kernel and wire regressions passed.
+Physical RC8 qualification, host endpoint and joint sign-off remain open.

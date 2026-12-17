@@ -15,6 +15,8 @@ def pinned(data, digest):
 
 
 class Batch(Guest):
+    dhcp = False
+
     def __init__(self, role, paired, status=0):
         kit = Path(sys.argv[3])
         with Path(sys.argv[2]).open('rb') as source:
@@ -33,6 +35,8 @@ class Batch(Guest):
         if paired:
             auto += b'CALL C:\\FNETRC8\\START.BAT\r\nA:\\MARK.COM\r\n'
         auto += b'CALL C:\\FNETRC8\\MGMT.BAT\r\nA:\\MARK.COM\r\n'
+        if self.dhcp:
+            auto = b'@ECHO OFF\r\nCALL C:\\FNETRC8\\MGMT.BAT DHCP\r\nA:\\MARK.COM\r\n'
         floppy = [
             (b'CONFIG  SYS', b'SHELL=A:\\COMMAND.COM /P /E:512 /F\r\nFILES=40\r\n'),
             (b'COMMAND COM',command),
@@ -56,6 +60,8 @@ class Batch(Guest):
                 '1f8d5e8c910434aed1a038e6d5ab5f8a80e8dc90cc1f2d8019d602bd5f239a07')),
             (b'ATHPKT  COM',bytes([0xb8,status,0x4c,0xcd,0x21])),
         ]
+        if self.dhcp:
+            self.prepare(kit, profiles)
         self.u = guest.boot_guest(sys.argv[1],sys.argv[2],floppy,self.intercept,profiles)
         put(0x180,0x500)
         self.u.mem_write(0xf0503,b'PKT DRVR')
@@ -101,7 +107,8 @@ class Batch(Guest):
                 tail = guest.far(block+2)
                 nbytes = self.u.mem_read(tail,1)[0]
                 arg = bytes(self.u.mem_read(tail+1,nbytes))
-                assert arg == b' C:\\FNETRC8\\LEASE.CFG', arg
+                expected = b' /DHCP' if self.dhcp else b' C:\\FNETRC8\\LEASE.CFG'
+                assert arg == expected, arg
             self.loading = True
             self.u.emu_stop()
             if name.upper().endswith(b'ATHPKT.COM'):
