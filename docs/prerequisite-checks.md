@@ -174,3 +174,42 @@ host network, real credentials or physical media were used. This
 does not close FerricNet's live management qualification or define
 rights for future drive verbs. After extracting the shared BIOS
 fixture, guest_probe.py reproduced the prior interrupt trace exactly.
+
+## RC8 FNWIFI to FNMGMT in one boot
+
+[Eight paired runs](../tests/evidence/rc8-relaunch-2046.txt)
+
+```text
+python tests/rc8_guest.py KERNEL.SYS FERRIC-DOS-PXE.IMG FNMGMT.COM FNWIFI.COM
+```
+
+Use the inputs above plus FNWIFI.COM SHA-256
+`6d08e9fa8f6726196b4b05d3c724a7527bafe669f7ea3602d57f88e80fab8082`.
+Omit the final argument for the direct management control.
+
+Each boot launches FNWIFI by DOS EXEC, authenticates with a synthetic
+transfer profile, requests HEALTH and injects Escape through the BIOS
+keyboard fixture. The harness requires STOPPED, both packet handles
+released, successful EXEC and a normal zero DOS child status. It then
+runs FNMGMT in the same DOS instance with a distinct synthetic management
+profile. It checks new packet registrations, the role and directory
+tests above, and the same shutdown conditions. The guest retains DOS
+memory and disk state between programs. The harness discards Unicorn
+translations before DOS reuses the program segment.
+
+| FNWIFI profile | FNWIFI HEALTH | Subsequent FNMGMT result |
+|---|---|---|
+| No FNJOBS.CFG | 550 Denied after successful authentication | 4/4 roles passed |
+| FNJOBS.CFG containing DIAG | 200 H1 with 13 hex fields | 4/4 roles passed |
+
+The four direct controls passed too. Across these 12 boots, all 20
+program exits passed the release and status checks. HEALTH denial on
+the first transfer profile is expected. It does not indicate a launch
+failure. This result is specific to the pinned RC8 images.
+
+The guest uses a simulated packet driver and a static test lease.
+It does not execute MGMT.BAT, invoke ATHPKT, or model radio timing.
+For physical qualification record the direct and post-FNWIFI outcomes
+separately. Note the active profile, READY, role, root, HEALTH result,
+STOPPED, and any TX or guard event. Keep keys and private profiles out
+of the report. No physical qualification is claimed here.

@@ -36,7 +36,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-16 | Codex | Pinned FreeDOS data layout evidence | agent/codex/kernel-layout | released |
 | 2026-12-16 | Codex | Booted FreeDOS prerequisite probe | agent/codex/guest-probe | released |
 | 2026-12-16 | Codex | RC8 roles under booted FreeDOS | agent/codex/rc8-guest | released |
-| 2026-12-16 | Codex | Post-FNWIFI management guest recheck | agent/codex/rc8-relaunch | claimed |
+| 2026-12-16 | Codex | Post-FNWIFI management guest recheck | agent/codex/rc8-relaunch | released |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
@@ -204,3 +204,15 @@ role suites passed again.
 
 The live FerricNet qualification, host endpoint and joint wire sign-off
 remain open. No Phase 1 code or deployment.
+
+## 2026-12-16 — Codex — post-FNWIFI guest sequence PASS
+
+[Procedure and trace](docs/prerequisite-checks.md). Eight paired and
+four direct boots passed. All 20 child processes released both simulated
+packet handles, printed STOPPED and returned zero. FNWIFI HEALTH gave
+550 without FNJOBS.CFG and 200 H1 with DIAG. FNMGMT passed the four
+role cases in both configurations. Prior offline suites passed again.
+
+No reproduction of the launch failure under DOS EXEC with a simulated
+packet driver. Physical ATHPKT and batch startup remain unverified.
+Live RC8 sign-off and host/wire decisions remain pending.

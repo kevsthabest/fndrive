@@ -152,10 +152,10 @@ def fixture(seq, ack, flags, body):
 
 
 def verify(image, role):
-    check_role(Wifi(image, role), role, b'C:\\TEST')
+    check_service(Wifi(image, role), role, b'C:\\TEST')
 
 
-def check_role(machine, role, root):
+def check_service(machine, role=None, root=None, *, diagnostics=True):
     seq, ack = 100, 0
 
     def exchange(body=b'', syn=False):
@@ -189,14 +189,23 @@ def check_role(machine, role, root):
 
     exchange(syn=True)
     assert exchange() == b'220 AGENTD 1.0.0-rc.8 WiFi ready'
-    assert exchange(b'AUTH test '+machine.files[b'FNMKEY.DAT']+b'\r\n') == b'200 Accepted'
-    assert exchange(b'ROLE\r\n') == b'200 '+role
-    assert exchange(b'PWD\r\n') == b'200 '+root
+    key = b'FNMKEY.DAT' if role else b'FNKEY.DAT'
+    assert exchange(b'AUTH test '+machine.files[key]+b'\r\n') == b'200 Accepted'
+    if role:
+        assert exchange(b'ROLE\r\n') == b'200 '+role
+        assert exchange(b'PWD\r\n') == b'200 '+root
     health = exchange(b'HEALTH\r\n')
-    assert health.startswith(b'200 H1 ')
+    if role is None and not diagnostics:
+        assert health == b'550 Denied', health
+        print('FNWIFI PASS AUTH, HEALTH denied without DIAG')
+        return
+    assert health.startswith(b'200 H1 '), health
     counters = health[7:].split(b' ')
     assert len(counters) == 13
     assert all(len(c) == 8 and all(b in b'0123456789ABCDEFabcdef' for b in c) for c in counters)
+    if not role:
+        print('FNWIFI PASS AUTH, HEALTH')
+        return
     response = exchange(b'MKDIR SAMPLE\r\n')
     if role == b'publisher':
         assert response == b'200 Created' and machine.created == [b'SAMPLE'], (response,machine.created)
