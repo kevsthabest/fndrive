@@ -527,7 +527,10 @@ def test_find_first_next_and_label(booted):
     set_sda_name(dos, "N:\\*.TXT")
     dos.call_redirector(0x111B)
     assert dos.get("EFLAGS") & 1 == 0, "find first failed"
-    name1 = bytes(dos.uc.mem_read(lin(DTA_SEG, 30), 13)).split(b"\0")[0]
+    # The kernel reads the entry from the dirent after sda_tmp_dm
+    # (DTA+43): 11-byte FCB name, attr at +11. See fill_dta_entry.
+    fcb = bytes(dos.uc.mem_read(lin(DTA_SEG, 43), 11))
+    name1 = fcb[:8].rstrip(b" ") + b"." + fcb[8:].rstrip(b" ")
     assert name1 == b"HELLO.TXT"
     dos.call_redirector(0x111C)
     assert dos.get("EFLAGS") & 1 == 1, "second find should exhaust"
@@ -538,9 +541,10 @@ def test_find_first_next_and_label(booted):
     set_sda_name(dos, "N:\\*.*")
     dos.call_redirector(0x111B)
     assert dos.get("EFLAGS") & 1 == 0
-    label = bytes(dos.uc.mem_read(lin(DTA_SEG, 30), 13)).split(b"\0")[0]
+    fcb = bytes(dos.uc.mem_read(lin(DTA_SEG, 43), 11))
+    label = fcb.rstrip(b" ")
     assert label == b"GAMES"
-    attr = bytes(dos.uc.mem_read(lin(DTA_SEG, 21), 1))[0]
+    attr = bytes(dos.uc.mem_read(lin(DTA_SEG, 43 + 11), 1))[0]
     assert attr == 0x08
 
 

@@ -431,7 +431,22 @@ class DriveServerTests(unittest.TestCase):
         _attr, _t, _d, size = struct.unpack("<BHHI", reply)
         self.assertEqual(size, len(payload))
 
-        # DFIND enumerates it
+        # DFIND enumerates it — including in the kernel's expanded
+        # form: build 2046 turns *.* into ????????.??? before the
+        # redirector sees it, and FCB '?' matches name padding.
+        body = struct.pack("<IB", 0, 0) + p_field("????????.???")
+        reply = c.ok(OP_DFIND, games, body)
+        cursor = struct.unpack("<I", reply[:4])[0]
+        names = set()
+        while True:
+            name_len, = struct.unpack_from("<H", reply, 13)
+            names.add(reply[15:15 + name_len].decode())
+            kind, status, reply = c.call(
+                OP_DFIND, games, struct.pack("<IB", cursor, 0) + p_field(""))
+            if (kind, status) == (2, 0x12):
+                break
+            self.assertEqual(kind, 1)
+        self.assertIn("SAVE1.DAT", names)
         body = struct.pack("<IB", 0, 0) + p_field("SAVE*.DAT")
         reply = c.ok(OP_DFIND, games, body)
         cursor = struct.unpack("<I", reply[:4])[0]

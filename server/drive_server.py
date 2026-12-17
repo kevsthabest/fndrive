@@ -208,17 +208,32 @@ def metadata(path):
     return struct.pack("<BHHI", dos_attr(path), fat_time, fat_date, size)
 
 
+def _fcb_form(text, oem, pattern=False):
+    """One name in 11-byte FCB form: stem space-padded to 8, extension
+    space-padded to 3. In a pattern, '*' fills the rest of its part
+    with '?' (the kernel hands patterns over already expanded to
+    '????????.???', but accept both forms)."""
+    stem, _, ext = oem.fold(text).partition(".")
+    out = []
+    for part, width in ((stem, 8), (ext, 3)):
+        chars = []
+        for ch in part:
+            if pattern and ch == "*":
+                chars.extend("?" * (width - len(chars)))
+                break
+            chars.append(ch)
+        out.append("".join(chars)[:width].ljust(width))
+    return "".join(out)
+
+
 def dos_wildcard_match(pattern, name, oem):
-    """DOS-style wildcard match (* and ?) on uppercased 8.3 names."""
-    regex = ""
-    for ch in oem.fold(pattern):
-        if ch == "*":
-            regex += ".*"
-        elif ch == "?":
-            regex += "."
-        else:
-            regex += re.escape(ch)
-    return re.fullmatch(regex, oem.fold(name)) is not None
+    """DOS find matching is FCB matching: both sides are compared in
+    the 11-byte padded form, where '?' also matches the padding — so
+    '????????.???' matches 'HELLO.TXT'. A plain regex over the dotted
+    forms gets that wrong (guest stage, 2026-12-17)."""
+    pat = _fcb_form(pattern, oem, pattern=True)
+    candidate = _fcb_form(name, oem)
+    return all(p == "?" or p == c for p, c in zip(pat, candidate))
 
 
 class Workspace:

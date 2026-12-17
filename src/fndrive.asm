@@ -2325,7 +2325,17 @@ fnd_alloc:
         ret
 
 ; fill_dta_entry: DS:SI -> M, DS:DX -> name, CX = name length.
-; Writes the found entry into the current DTA at +21.
+; The build 2046 kernel does not read a user-DTA layout back from
+; the redirector. DosFindFirst/Next point the SDA DTA field at the
+; kernel's own sda_tmp_dm, copy only its first 21 bytes to the user
+; DTA, and take attr/time/date/size/name from the dirent that sits
+; immediately after it (dosfns.c pop_dmp). So the entry goes at
+; DTA+43 as a struct dirent: 11-byte FCB name (space-padded, no
+; dot), attr at +11, time at +22, date at +24, size at +28. The
+; 21-byte reserved area is stamped separately by dta_mark. Writing
+; the MS-DOS user-DTA layout at +21 instead looks fine to a fixture
+; that reads that layout back, and garbage to the real kernel —
+; proven in the QEMU guest stage, 2026-12-17.
 fill_dta_entry:
         push    bx
         push    cx
@@ -2333,28 +2343,63 @@ fill_dta_entry:
         push    di
         push    es
         mov     bx, si          ; BX = M
-        call    get_dta         ; ES:DI = DTA
+        call    get_dta         ; ES:DI = DTA (the kernel's sda_tmp_dm)
         mov     al, [bx]
-        mov     [es:di+21], al
+        mov     [es:di+43+11], al       ; dir_attrib
         mov     ax, [bx+1]
-        mov     [es:di+22], ax
+        mov     [es:di+43+22], ax       ; dir_time
         mov     ax, [bx+3]
-        mov     [es:di+24], ax
+        mov     [es:di+43+24], ax       ; dir_date
         mov     eax, [bx+5]
-        mov     [es:di+26], eax
-        add     di, 30
-        mov     si, dx
-.copy:
-        test    cx, cx
-        jz      .term
+        mov     [es:di+43+28], eax      ; dir_size
+        add     di, 43                  ; DI -> dir_name
+        mov     si, dx                  ; SI -> dotted name
+        xor     cx, cx                  ; CX = field position 0..10
+.stem:
+        cmp     cx, 8
+        jae     .ext
         mov     al, [si]
+        test    al, al
+        jz      .padstem
+        cmp     al, '.'
+        je      .dot
         mov     [es:di], al
         inc     si
         inc     di
-        dec     cx
-        jmp     .copy
-.term:
-        mov     byte [es:di], 0
+        inc     cx
+        jmp     .stem
+.dot:
+        inc     si                      ; skip the dot
+.padstem:
+        cmp     cx, 8
+        jae     .ext
+        mov     byte [es:di], ' '
+        inc     di
+        inc     cx
+        jmp     .padstem
+.ext:
+        cmp     byte [si], '.'          ; an 8-char stem leaves the
+        jne     .extchar                ; dot unconsumed: skip it
+        inc     si
+.extchar:
+        cmp     cx, 11
+        jae     .done
+        mov     al, [si]
+        test    al, al
+        jz      .padext
+        mov     [es:di], al
+        inc     si
+        inc     di
+        inc     cx
+        jmp     .ext
+.padext:
+        cmp     cx, 11
+        jae     .done
+        mov     byte [es:di], ' '
+        inc     di
+        inc     cx
+        jmp     .padext
+.done:
         pop     es
         pop     di
         pop     si
