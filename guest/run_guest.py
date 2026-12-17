@@ -33,7 +33,14 @@ HOME = Path.home()
 WORK = Path("/tmp/fndrive-guest")
 MIRROR = HOME / "workspace/dynabook-freedos"
 FNSTACK_REPO = HOME / "workspace/projects/fnstack"
-QEMU_BIN = HOME / "workspace/tools/qemu-local/bin/qemu-system-i386"
+# FNDRIVE_QEMU overrides the QEMU binary: the extracted local
+# build's modules and the system module directory can drift out
+# of step across VM image updates (the local 8.2.2 aborts loading
+# the system's newer ui/audio modules), and a same-version system
+# QEMU is the drop-in replacement.
+QEMU_BIN = Path(os.environ.get(
+    "FNDRIVE_QEMU",
+    str(HOME / "workspace/tools/qemu-local/bin/qemu-system-i386")))
 MTOOLS = HOME / "workspace/tools/qemu-local/root/usr/bin"
 STOCK_IMG = HOME / "workspace/tools/qemu-agentd/144m/x86BOOT.img"
 KERNEL_PIN = "abb91e548200f8d58ab91fd5f3c0edb94f5c631dba128f6fcd269d4eb1696237"
@@ -76,8 +83,11 @@ def build_workspace():
     # 200,000 bytes: crosses the 64 KiB SFT position boundary three
     # times. The 5,000-byte file alone let a 16-bit position add
     # ship to hardware (2026-12-17 qualification); this one cannot.
+    # The pattern's byte depends on the high address bits — a
+    # 256-byte-periodic pattern would make a wrapped copy compare
+    # identical to the original.
     (games / "BIG64.BIN").write_bytes(
-        bytes((i * 7 + 3) & 0xFF for i in range(200_000)))
+        bytes(((i >> 9) ^ i) & 0xFF for i in range(200_000)))
     # E-acute is CP437 0x90: representable, so the name must survive
     # the OEM round trip and show up in a guest DIR.
     (games / "CAFÉ.TXT").write_bytes("Cafe file, accented name.\r\n".encode("utf-8"))

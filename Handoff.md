@@ -56,6 +56,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-17 | FNDRIVE seat | QEMU guest integration stage (owner's typed go, this date): real build 2046 kernel + FNSTACK + FNDRIVE.COM against the real server | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | FNDRIVE seat | Hardware qualification preparation: runbook, staging list, batch files, server config under hardware/ — prepared only; the hardware run itself awaits the owner's own go | agent/fndrive/phase1-file-drive | prepared 2026-12-17 |
 | 2026-12-17 | FNDRIVE seat | 64 KiB SFT position wrap fix (owner's go, this date): dword position advance in w_read/w_write, DTA pointer normalization, >64 KiB regression test, server TCP_NODELAY | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
+| 2026-12-17 | FNDRIVE seat | Review follow-ups to 31b1ebe (owner's typed yes, this date): chunk clamp at the DTA segment boundary, SFT size correction on zero-write truncation, non-repeating large-file patterns + straddle test; frame-size amendment proposal withdrawn pending latency measurement | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | Codex | Pinned SDA search mask correction | agent/codex/find-mask | released |
 | 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | released |
 | 2026-12-17 | Codex | CP437 and CP850 names | agent/codex/oem-names | released |
@@ -782,3 +783,50 @@ it needs a re-sign because the frame format is the contract.
 Restaging the fixed build awaits an AGENTD window (the owner will
 open one when back at the machine). After restage: DOOM from N:
 retest, the two remaining drills, step 1 readings, then step 6.
+
+## 2026-12-17 — FNDRIVE seat — review follow-ups to 31b1ebe
+
+An external source-level review of 31b1ebe raised three findings;
+each was verified firsthand against the source and FNSTACK's API
+contract before being acted on, and all three were real:
+
+1. **DTA straddle (was: incomplete).** FNSTACK's contract states
+   "No segment wrap" for data buffers. The 31b1ebe normalization
+   fixed each chunk's base, but a chunk could still cross the
+   segment end mid-transfer. Both verbs now clamp the chunk at
+   the DTA segment boundary; the loop continues at the normalized
+   base. New test `test_read_with_dta_near_segment_end` places the
+   DTA 512 bytes before a segment end and asserts both the bytes
+   and that no recorded FNSTACK call wraps its segment. (Its first
+   run also exposed a harness artifact: the fixture segments sit
+   one paragraph apart, so the normalized DTA landed on the SFT
+   page; the test now uses a scratch segment.)
+2. **Truncation bookkeeping.** The SFT size only ever grew, so a
+   zero-count write that shortened a file left a stale size DOS
+   would trust (seek-from-end past the real EOF). A set-length
+   write now sets the size to the position, shrink or grow. The
+   zero-write regression test asserts the SFT size directly.
+3. **Test patterns.** The 200,000-byte fixtures used a pattern
+   with a 256-byte period, which makes data replayed from 64 KiB
+   earlier byte-identical — blind to the exact bug class. Both
+   the pytest and guest patterns now derive each byte from the
+   high address bits ((i>>9)^i), and the guest host-side compare
+   stays decisive.
+
+Both new/changed tests fail against the 31b1ebe binary and pass
+against the fixed one. Full suite **38/38 + 6/6 wire fixtures**;
+guest stage **19/19 PASS** (the run also needed the system QEMU:
+the extracted local 8.2.2 now aborts on the VM image's newer
+system modules, so run_guest.py accepts a FNDRIVE_QEMU override).
+New build: FNDRIVE.COM 14,361 bytes, sha256
+3e3fa23437141da07dc50d4967a7bc6a271b794748b159921f62c2a93ade72d7.
+
+**Frame-size amendment: withdrawn.** The review's performance
+objection stands — 502-byte frames bound throughput by round
+trips, but the observed ~49 ms per frame is not yet attributed:
+if it is spent per transport exchange inside FNSTACK (256-byte
+buffers, one outstanding payload), larger frames would buy
+little, and a naive enlargement does not fit the 12 KB resident
+budget in any case. The signed contract stays unchanged. Next
+performance step is measurement (per-frame vs per-exchange
+latency on hardware), not a bigger frame.

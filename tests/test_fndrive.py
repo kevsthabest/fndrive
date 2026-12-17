@@ -88,6 +88,7 @@ class Dos:
         self.exit_code = None
         self.server_port = server_port
         self.sock = None
+        self.fn_calls = []              # (fn, seg, off, capacity)
         self.fn_token = 0x4242          # deliberately not the ID 2
         self._setup_memory()
         self.uc.hook_add(UC_HOOK_INTR, self._interrupt)
@@ -334,6 +335,7 @@ class Dos:
             return
         if al == 0x21:                              # TCP send
             assert capacity <= 256, "FNSTACK send cap is 256 bytes"
+            self.fn_calls.append((al, data_seg, data_off, capacity))
             data = bytes(uc.mem_read(lin(data_seg, data_off), capacity))
             try:
                 self.sock.sendall(data)
@@ -344,6 +346,7 @@ class Dos:
             self.put("AX", 0)
             return
         if al == 0x22:                              # TCP receive
+            self.fn_calls.append((al, data_seg, data_off, capacity))
             try:
                 data = self.sock.recv(capacity)
             except socket.timeout:
@@ -525,6 +528,12 @@ def test_zero_write_truncates_and_write_reports_count(booted):
     dos.call_redirector(0x1109, es=SFT_SEG, di=0, cx=0)
     assert dos.get("EFLAGS") & 1 == 0
     assert dos.get("CX") == 0, "zero write must report zero bytes"
+    # the SFT size must follow the truncation down: DOS trusts the
+    # SFT size (seek-from-end lands by it), so a stale size of 3
+    # here would put EOF two bytes past the real end
+    sft_size = struct.unpack_from(
+        "<I", bytes(dos.uc.mem_read(lin(SFT_SEG, 0x11), 4)))[0]
+    assert sft_size == 1, "SFT size must shrink with the truncation"
     # write at a nonzero position must report the count, not position
     dos.uc.mem_write(lin(DTA_SEG, 0), b"xy")
     dos.call_redirector(0x1109, es=SFT_SEG, di=0, cx=2)
@@ -667,7 +676,12 @@ def test_large_file_crosses_64k_boundary(booted):
     # guest stage's largest file was 5,000 bytes, so nothing caught
     # it. This test moves 200,000 bytes each way in 8192-byte calls.
     dos, server, workspace = booted
-    pattern = bytes(((i * 7 + 3) & 0xFF) for i in range(200_000))
+    # The pattern's byte must depend on the high address bits: a
+    # pattern with a 256-byte period (like (i*7+3)&0xFF) makes data
+    # replayed from 65,536 bytes earlier byte-identical, blinding
+    # the content comparison to exactly this bug. (i>>9)^i flips
+    # bit 7 of the byte at every 64 KiB repetition.
+    pattern = bytes((((i >> 9) ^ i) & 0xFF) for i in range(200_000))
     (workspace["games"] / "BIG64K.BIN").write_bytes(pattern)
     set_sda_name(dos, "N:\\BIG64K.BIN")
     reset_sft(dos, mode=0)
@@ -706,3 +720,35 @@ def test_large_file_crosses_64k_boundary(booted):
     assert size == 200_000
     dos.call_redirector(0x1106, es=SFT_SEG, di=0)
     assert (workspace["games"] / "BIGW.BIN").read_bytes() == pattern
+
+
+def test_read_with_dta_near_segment_end(booted):
+    # FNSTACK's contract forbids segment-wrapping buffers. With
+    # the DTA placed 512 bytes before the end of its segment, an
+    # unclamped chunk sequence wraps the receive pointer to the
+    # segment base mid-transfer. Every recorded FNSTACK data call
+    # must lie inside one segment, and the bytes must land
+    # linearly correct across the boundary.
+    dos, server, workspace = booted
+    pattern = bytes((((i >> 9) ^ i) & 0xFF) for i in range(200_000))
+    (workspace["games"] / "BIG64K.BIN").write_bytes(pattern)
+    # SDA+0Ch holds the DTA far pointer: move it near the end of
+    # a scratch segment (the fixture segments sit one paragraph
+    # apart, so a normalized DTA at DTA_SEG would land its second
+    # half on the SFT page — a harness artifact, not a wrap)
+    dos.uc.mem_write(lin(SDA_SEG, 0x0C),
+                     struct.pack("<HH", 0xFE00, 0x8000))
+    set_sda_name(dos, "N:\\BIG64K.BIN")
+    reset_sft(dos, mode=0)
+    dos.call_redirector(0x1116, es=SFT_SEG, di=0)
+    assert dos.get("EFLAGS") & 1 == 0, "open failed"
+    dos.fn_calls.clear()
+    dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=8192)
+    assert dos.get("EFLAGS") & 1 == 0
+    assert dos.get("CX") == 8192
+    got = bytes(dos.uc.mem_read(lin(0x8000, 0xFE00), 8192))
+    assert got == pattern[:8192]
+    for fn, seg, off, cap in dos.fn_calls:
+        assert off + cap <= 0x10000, \
+            f"FNSTACK buffer wraps its segment: off={off:#x} cap={cap}"
+    dos.call_redirector(0x1106, es=SFT_SEG, di=0)

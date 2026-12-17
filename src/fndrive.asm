@@ -1930,6 +1930,20 @@ w_read:
         mov     ax, CHUNK
 .chunk_set:
         mov     [io_chunk], ax
+        ; FNSTACK's contract forbids segment-wrapping buffers, so a
+        ; chunk may not cross the DTA segment end: clamp it to the
+        ; bytes left in the segment and let the loop continue at
+        ; the normalized base. Without this, a DTA within 502
+        ; bytes of the segment end wraps the receive pointer
+        ; mid-chunk.
+        mov     ax, [io_dta_off]
+        add     ax, [io_total]          ; low word = normalized off
+        neg     ax                      ; bytes to the end (0 = full)
+        jz      .room_ok
+        cmp     ax, [io_chunk]
+        jae     .room_ok
+        mov     [io_chunk], ax
+.room_ok:
         ; body: handle, offset = SFT position + total, count
         pop     bx
         push    bx
@@ -2006,6 +2020,17 @@ w_write:
         mov     ax, CHUNK
 .chunk_set:
         mov     [io_chunk], ax
+        ; Same segment-end clamp as w_read: the copy below walks
+        ; the source with a 16-bit offset, and a chunk crossing the
+        ; DTA segment end would wrap it to the segment base.
+        mov     ax, [io_dta_off]
+        add     ax, [io_total]
+        neg     ax
+        jz      .room_ok
+        cmp     ax, [io_chunk]
+        jae     .room_ok
+        mov     [io_chunk], ax
+.room_ok:
 .send:
         pop     bx
         push    bx
@@ -2076,6 +2101,17 @@ w_write:
         call    sft_ptr
         mov     eax, [io_total]         ; dword add, as in w_read:
         add     [es:di+SFT_POS], eax    ; a word add wraps at 64 KiB
+        cmp     word [io_want], 0
+        jne     .grow
+        ; A zero-count write is DOS's set-length: the size becomes
+        ; the position whether the file shrank or grew. The
+        ; grow-only update below would leave the old, larger size
+        ; in the SFT after a truncation, and DOS trusts that size
+        ; (a seek from end would land past the real EOF).
+        mov     eax, [es:di+SFT_POS]
+        mov     [es:di+SFT_SIZE], eax
+        jmp     .size_ok
+.grow:
         ; size grows to the new position when the write passed it
         mov     eax, [es:di+SFT_POS]
         cmp     eax, [es:di+SFT_SIZE]
