@@ -1205,3 +1205,17 @@ transfer (XCOPY) against 2 FF07 deaths (COPY at 1.69 MB and
 by the FNSTACK wait fix, and the standard client's teardown
 makes each one fatal. Stage B's precondition is met three
 times over; the FNDBENCH comparison is the next run.
+
+## 2026-12-17 - Luna (FNDRIVE seat) - Stage B copy 1: complete, with a stall ridden through
+
+FNDBENCH.COM (BENCH_CONTINUE_TIMEOUT) on the configured
+b80dea3 stack completed the full WAD copy: local file
+4,196,020 bytes, server DREAD stream ends with the EOF read
+at offset 4,196,020 (19:46:46). The server log shows one
+5.0-second gap between consecutive DREADs at offset
+~3,103,034 - a stall of exactly the size that killed the
+standard build three times - after which the transfer resumed
+at the correct offset on the same session and completed.
+No SESSION END for this session. That is the continue-on-FF07
+behaviour working on hardware, first try. Copies 2-3 of the
+Stage B tally still running/owed.
