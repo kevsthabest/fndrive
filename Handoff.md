@@ -677,3 +677,42 @@ resolves the skeleton's Phase 1 placeholders and explicitly defers
 the CD and media extensions. Six offline wire checks passed, including
 new seek, flush/close and error vectors. No Phase 1 code, deployment,
 owner approval or FerricNet signature included.
+
+## 2026-12-17 — FNDRIVE seat — hardware qualification STAGED (run pending)
+
+The owner gave the GO in his own words this date: "GO for FNDRIVE
+Phase 1 controlled hardware qualification using commit 37be5aa.
+Stage and verify the candidate, prepare the test batches, and
+proceed through the hardware verification plan. Preserve all
+existing boot profiles and defaults. No permanent installation or
+merge. Record results in Handoff.md."
+
+Staged via AGENTD (192.168.2.202:8023) into fresh folders, every
+file hash-verified on arrival against the staging copies:
+
+- `C:\FNDRIVE\FNDRIVE.COM` — 14,261 B, sha256 74860e6d… (the
+  37be5aa candidate, rebuilt byte-identical before staging)
+- `C:\FNDRIVE\FNDRIVE.CFG` (SERVER 192.168.2.148, PORT 18023,
+  MAP GAMES N, MAP FREEDOS P), `KEY.TXT` (publisher role key,
+  copied LAZYDOG-side from the RC8 mgmt profile; never in the repo),
+  `FILEOPS.BAT`, `DOOMN.BAT`
+- `C:\FNDTEST\` fixtures: BIG.BIN (5,000-byte pattern), SMALL.TXT,
+  TREE\A.TXT, TREE\SUB\B.TXT
+
+Already on the machine, verified present by AGENTD stat:
+`C:\S6TOOLS\S6CHECK.COM` (on the Option 6 PATH),
+`C:\FNTEST\FNUBENCH.COM` (the FNUPPER build, 19,893 B),
+`C:\FNTEST\FNIPX.COM`, `C:\FNTEST\FNIPXNP.COM`.
+
+LAZYDOG side prepared: workspaces `C:\Users\kevst\fndrive-hw\`
+(GAMES write: HELLO.TXT, BIG.BIN, BIG600.BIN, DOOM\ — the
+fnipx-dosbox build, DOOM.EXE + DOOM1.WAD shareware 1.9, chosen
+because it is byte-identical to the DOSBox netplay peer; the
+runbook's eXoDOS registered suggestion yields to that), FREEDOS
+read: FD.TXT), per-role profile keys from the RC8 mgmt profiles,
+server listening on 0.0.0.0:18023 (allow 192.168.2.60 +
+192.168.2.202), audit log in the same folder.
+
+No boot profile, AUTOEXEC or CONFIG.SYS was changed. The
+qualification run itself is attended (Option 6 console steps in
+hardware/RUNBOOK.md) and its results land here when it completes.

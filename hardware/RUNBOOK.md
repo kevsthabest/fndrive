@@ -54,9 +54,10 @@ At the Option 6 console, `S6CHECK /M` after each line, record the
 largest free conventional block:
 
 1. Clean Option 6 boot (expected baseline ≈ 611 KiB).
-2. `LH FNUPPER.COM` — the stack's upper-memory build. Plain
-   `LH FNSTACK.COM` is known not to install (ATHPKT linear checks);
-   FNUPPER is the FNSTACK 0.5c preferred Option 6 integration build.
+2. `LH FNUBENCH.COM` from `C:\FNTEST\` — the FNUPPER build's binary
+   name on the machine (19,893 bytes, staged by the FNSTACK seat).
+   Plain `LH FNSTACK.COM` is known not to install (ATHPKT linear
+   checks); FNUPPER is the FNSTACK 0.5c preferred Option 6 build.
 3. `LH FNIPX.COM` with its usual relay parameters.
 4. `LH FNDRIVE.COM LOAD` from `C:\FNDRIVE\`.
 
