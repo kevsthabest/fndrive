@@ -55,6 +55,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-17 | FNDRIVE seat | Phase 1 — file drive (redirector + D* drive-session server), per PLAN Phase 1 and the signed wire contract candidate 2 | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | released |
 | 2026-12-17 | Codex | CP437 and CP850 names | agent/codex/oem-names | released |
+| 2026-12-17 | Codex | Host file I/O and D7 boundary tests | agent/codex/file-io | claimed |
 
 ## 2026-12-17 — Codex — slice 1a interoperability correction
 
