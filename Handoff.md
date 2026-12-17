@@ -39,6 +39,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-16 | Codex | Post-FNWIFI management guest recheck | agent/codex/rc8-relaunch | released |
 | 2026-12-17 | Codex | RC8 FreeCOM batch startup | agent/codex/rc8-freecom | released |
 | 2026-12-17 | Codex | RC8 FreeCOM management DHCP | agent/codex/rc8-dhcp | released |
+| 2026-12-17 | Codex | Joint wire candidate and physical evidence | agent/codex/wire-reconciliation | claimed |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
