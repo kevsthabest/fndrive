@@ -16,8 +16,14 @@ before starting it; leave the result here when you stop.
   decision on the phase0 branch. Final combined acceptance is on hold.
   No separate owner authorization for integration is inferred.
 - [Joint wire candidate 2](WIRE-CONTRACT-DRAFT.md) supersedes both drafts.
-  Joint signature is pending. D5 is unchanged. Source location is parked.
-  Earlier open lists below are historical and superseded by this summary.
+  **Signed by the owner 2026-12-17, with a GO for Phase 1** (the owner's
+  direct ruling in the FNDRIVE seat chat). D5 is unchanged. Source
+  location is parked. Earlier open lists below are historical and
+  superseded by this summary.
+- **Phase 1 (file drive) is underway** on
+  `agent/fndrive/phase1-file-drive`. Final three-resident memory
+  acceptance stays on hold until FNDRIVE exists and can be measured
+  alongside FNSTACK and FNIPX (per FNSTACK 0.5c and the owner's GO).
 - Sibling repos: `kevsthabest/fnstack`, `kevsthabest/fnipx`. FerricNet
   server: `kevsthabest/dynabook-agentd`. Audio chain: PRs #160/#199/#202/
   #210 in `kevsthabest/ferric-drivers`.
@@ -46,6 +52,27 @@ before starting it; leave the result here when you stop.
 | 2026-12-17 | Codex | Joint wire candidate and physical evidence | agent/codex/wire-reconciliation | released |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
+| 2026-12-17 | FNDRIVE seat | Phase 1 — file drive (redirector + D* drive-session server), per PLAN Phase 1 and the signed wire contract candidate 2 | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
+
+## Owner ruling — wire contract signed, Phase 1 GO (2026-12-17)
+
+The owner signed joint wire candidate 2 (`WIRE-CONTRACT-DRAFT.md` at
+db960f3) and authorized Phase 1 in the FNDRIVE seat chat on
+2026-12-17 ("Sign candidate 2 and GO for Phase 1"). Scope notes:
+
+- All three PLAN prerequisites are now met: FNSTACK Phase 0 technical
+  GO (0.5c), wire contract agreed (this signature), RC8 management
+  re-check passed on hardware (evidence below).
+- The four calls the reconciliation left open are decided as they come
+  up during Phase 1, not pre-ruled: host endpoint as written in the
+  contract (dedicated mode, TCP 8023 on LAZYDOG), HEALTH counter
+  sources, the 502-byte DREAD/DWRITE chunk question, and the role
+  profile that authenticates a drive session.
+- Server source location remains parked under D5; the drive-session
+  server is developed alongside this repo and integrates by the wire
+  contract, not shared source.
+- No merge to `main` is implied by this ruling; branch discipline
+  stands.
 
 ## Historical preparatory survey — FerricNet server source (2026-12-16)
 
