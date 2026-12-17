@@ -1043,3 +1043,40 @@ currently costs the whole session. DREAD is offset-addressed
 and side-effect-free, so a fresh request after a timeout is
 semantically safe; whether the session model should ride out
 a single timeout is an owner/contract question.
+
+## 2026-12-17 — FNDRIVE seat — FNSTACK answers the FF07 ask (0.3w)
+
+The FNSTACK seat answered source-level (fnstack Handoff step
+0.3w, commit 361128a, read firsthand by this seat):
+
+- FF07 is generated in exactly one place, FNSTACK's foreground
+  wait wrapper, when EITHER the caller's tick deadline expires
+  OR a fixed 32,768-attempt poll cap runs out — the cap is
+  attempt-counted, so FF07 can fire well before the nominal
+  deadline under rapid polling. It does not record which
+  condition fired, nor send vs recv.
+- A data-call FF07 leaves the session OPEN (stream untouched).
+  The stack's own give-up is FF09, only after 6 retransmit
+  retries on a 19/38/76/152/304-tick backoff (~589 ticks,
+  ~32 s of serviced time). Five seconds into a stall the
+  stack cannot have given up.
+- Verdict on run 3: the connection was in all likelihood
+  still recoverable when FF07 returned; the session ended
+  because FNDRIVE tore it down. The FNSTACK seat's rule for
+  consumers: on FF07 during a data call, retry the
+  transaction — FF09 is the real give-up signal.
+- Limits: no retransmission/timeout counters exist anywhere
+  in the stack, so whether run 3 lost a segment can never be
+  reconstructed. One flight of at most 256 bytes; no
+  out-of-order buffering; retransmit timers advance only on
+  service passes. A guest bench (FF07 timing vs a silent
+  peer, Stream block sampled during an induced drop) is
+  offered by that seat on request.
+
+So the sustained-transfer brittleness is on the FNDRIVE side
+of the line: sess_fail on FF07. A fix — bounded transaction
+retry on FF07, FF09/FF0A as the fatal signals, care for
+send-side partial frames and stale replies, possibly poll
+pacing against the attempt cap — is a contract-model change
+(§2 today ends the session on FF07) and waits for the
+owner's ruling, same as the read-amendment did.
