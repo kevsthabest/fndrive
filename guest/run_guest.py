@@ -88,6 +88,15 @@ def build_workspace():
     # identical to the original.
     (games / "BIG64.BIN").write_bytes(
         bytes(((i >> 9) ^ i) & 0xFF for i in range(200_000)))
+    # 5,000,000 bytes: the sustained-transfer soak. On hardware a
+    # 4 MB copy stopped delivering at ~1.3 MB (2026-12-17), a
+    # scale neither the 5,000- nor the 200,000-byte file reaches;
+    # this gives frame-count-dependent failures a place to
+    # reproduce off-machine. The pattern's period is 2^17 bytes,
+    # so the file is one period tiled — still blind to nothing at
+    # the 64 KiB boundary.
+    block = bytes(((i >> 9) ^ i) & 0xFF for i in range(131_072))
+    (games / "BIG5.BIN").write_bytes((block * 39)[:5_000_000])
     # E-acute is CP437 0x90: representable, so the name must survive
     # the OEM round trip and show up in a guest DIR.
     (games / "CAFÉ.TXT").write_bytes("Cafe file, accented name.\r\n".encode("utf-8"))
@@ -193,6 +202,8 @@ def build_autoexec():
         "DIR N:\\BIG2.BIN",
         "COPY N:\\BIG64.BIN N:\\BIG64C.BIN",
         "DIR N:\\BIG64C.BIN",
+        "COPY N:\\BIG5.BIN N:\\BIG5C.BIN",
+        "DIR N:\\BIG5C.BIN",
         "REN N:\\HELLO.TXT RENAMED.TXT",
         "DIR N:\\",
         "DEL N:\\ECHO.TXT",
@@ -218,6 +229,7 @@ CHECKS = [
     ("rename took effect on the server", ["RENAMED"]),
     ("5000-byte copy listed at full size", ["BIG2", "5,000"]),
     ("200000-byte copy listed at full size", ["BIG64C", "200,000"]),
+    ("5000000-byte copy listed at full size", ["BIG5C", "5,000,000"]),
     ("read-only workspace listed", ["Directory of P:\\"]),
     ("read-only file read", ["Read-only workspace file."]),
     ("guest reached the end marker", ["FNDRIVE GUEST TEST END"]),
@@ -401,6 +413,9 @@ def main():
     big64 = games / "BIG64C.BIN"
     big64_ok = big64.exists() and big64.read_bytes() == \
         (games / "BIG64.BIN").read_bytes()
+    big5 = games / "BIG5C.BIN"
+    big5_ok = big5.exists() and big5.read_bytes() == \
+        (games / "BIG5.BIN").read_bytes()
     echo_gone = not (games / "ECHO.TXT").exists()
     print(("PASS " if renamed.exists() else "FAIL ")
           + "server workspace shows the rename")
@@ -410,10 +425,12 @@ def main():
           + "5000-byte copy content matches on the server")
     print(("PASS " if big64_ok else "FAIL ")
           + "200000-byte copy content matches on the server")
+    print(("PASS " if big5_ok else "FAIL ")
+          + "5000000-byte copy content matches on the server")
     print(("PASS " if echo_gone else "FAIL ")
           + "server workspace shows the delete")
     failed += 0 if (renamed.exists() and small_ok and big_ok
-                    and big64_ok and echo_gone) else 1
+                    and big64_ok and big5_ok and echo_gone) else 1
     print("GUEST RUN", "PASS" if failed == 0 else "INCOMPLETE")
     return 0 if failed == 0 else 1
 

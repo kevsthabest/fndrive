@@ -258,7 +258,23 @@ by a read-only mapping returns 13h.
 
 If the transport dies, return 15h locally on the failing call unless
 earlier chunks require a short count. Fail further file calls with
-15h until explicit reattachment. After reattachment old handles return
+15h until explicit reattachment.
+
+**Amendment (owner's ruling, 2026-12-17):** the short-count
+exception above no longer applies to reads. A read chunk that
+fails — transport death or a server error reply — ends the read
+with the error (15h for transport death), even when earlier
+chunks of the same call landed. A short count on a read now
+means exactly one thing: the server's reply was genuinely short,
+i.e. end of file. Reason, from the hardware qualification: DOS
+callers cannot distinguish a short read from EOF, and after a
+transport failure the session is dead and its handles invalid,
+so a confirmed prefix can never be followed up — returning it
+as success only manufactures a false EOF (XCOPY filed a
+1,295,340-byte prefix of a 4,196,020-byte file as a complete
+copy). Writes keep the confirmed-prefix rule: a committed write
+prefix is real, followable state, and short write counts are
+the conventional disk-full signal. After reattachment old handles return
 06h and old searches return 12h. Neither a DOS Retry nor a new connection
 authorizes replay of an unacknowledged mutation. A new application call
 is a separate request. A lost close or write reply proves no outcome.

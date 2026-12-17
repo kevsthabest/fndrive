@@ -58,6 +58,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-17 | FNDRIVE seat | 64 KiB SFT position wrap fix (owner's go, this date): dword position advance in w_read/w_write, DTA pointer normalization, >64 KiB regression test, server TCP_NODELAY | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | FNDRIVE seat | Review follow-ups to 31b1ebe (owner's typed yes, this date): chunk clamp at the DTA segment boundary, SFT size correction on zero-write truncation, non-repeating large-file patterns + straddle test; frame-size amendment proposal withdrawn pending latency measurement | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | FNDRIVE seat | Review follow-up to e55440e (owner's go, this date): canonicalize the DTA pointer per chunk (FNSTACK rejects off+cap reaching 0x10000, equality included); mock enforces the real boundary rule; write-straddle test added | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
+| 2026-12-17 | FNDRIVE seat | Bench stage on the bulk-copy truncation (owner's ruling "Amend", this date): contract amendment to the read-side short-count rule, w_read fix, fault-injection test, last-error retention in STATUS, per-DREAD server logging, 5 MB guest sustained transfer | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | Codex | Pinned SDA search mask correction | agent/codex/find-mask | released |
 | 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | released |
 | 2026-12-17 | Codex | CP437 and CP850 names | agent/codex/oem-names | released |
@@ -946,3 +947,50 @@ bytes returned) so a future hardware run names the exact offset
 where delivery goes wrong; extend the guest stage to a 5 MB
 sustained read so frame-count-dependent failures have somewhere
 to reproduce.
+
+## 2026-12-17 — FNDRIVE seat — bench stage on the truncation: amendment landed
+
+Owner's ruling ("Amend") executed. The two problems stay split:
+this stage fixes how a failure is *exposed*; the connection death
+itself remains unattributed, and the stage also builds the
+instrumentation that will name it on the next hardware run.
+
+- **Contract amendment** recorded in WIRE-CONTRACT-DRAFT.md §5:
+  a failed read chunk ends the read with the error even when
+  earlier chunks landed; short read counts mean genuine EOF
+  only. Writes keep the confirmed-prefix rule.
+- **w_read** .xerr no longer falls into .finish. FNDRIVE.COM is
+  now 14,416 bytes, sha256 e9aba885b869d4eddaa15473f17c4c33370
+  d3bc50df60cdc09cad8389bef88c6.
+- **Fault-injection test**: the harness mock now kills the
+  transport after N successful DREAD replies (frame-accurate,
+  resyncs on the frame magic past line-phase remnants). The new
+  test — transport dies after two chunks of an 8 KB read, the
+  hardware case — fails on the bdce903 binary (prefix returned
+  as a clean short count) and passes now: CF set, AX=15h, SFT
+  position unmoved, session FAILED.
+- **Last-error retention**: fn_call records every FNSTACK
+  result; sess_fail captures the code and the in-flight opcode
+  before cleanup; PV_STATUS carries them at block +84/+86 and
+  FNDRIVE STATUS prints "Last error: FN FFxx op YY" for a failed
+  session. The fault-injection test reads FF07 / DREAD back out
+  of the status block.
+- **Server logging**: the run() handler no longer swallows
+  session ends — every end writes SESSION END with the
+  exception, last request ID, last opcode, last completed reply
+  and frame counts to the audit log (verified firsthand that
+  the old handler discarded exactly this evidence). Opt-in
+  per-DREAD offset tracing via the log_ops config flag.
+- **Guest stage**: a 5,000,000-byte sustained COPY (N: to N:)
+  joins the run and verifies byte-identical on the server —
+  **GUEST RUN PASS**. Notable negative: the hardware failure
+  does not reproduce at frame-count scale in QEMU, so it is
+  bound to hardware conditions (pacing, Wi-Fi, real FNSTACK),
+  which is what the new instrumentation targets.
+
+Suite **42/42 + 6/6 wire fixtures**. Still open: the underlying
+stall (next hardware run reads the new evidence first), FNSTACK-
+side retransmission/reset capture (cross-seat ask to the FNSTACK
+seat), DOOM R_Init's MCB halt (may or may not share the root),
+and the remaining qualification steps (server-kill and read-only
+drills, S6CHECK readings, combined step 6).

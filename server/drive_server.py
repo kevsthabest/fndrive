@@ -424,6 +424,8 @@ class Session:
         self.next_request = 1  # binary-phase request IDs start at 1
         self.rx_frames = 0
         self.tx_frames = 0
+        self.last_op = 0       # opcode of the most recent request
+        self.last_reply = None  # (opcode, request ID, status) sent
 
     # -- low-level IO --
 
@@ -457,8 +459,19 @@ class Session:
             self.conn.sendall(BANNER)
             self.line_phase()
             self.binary_phase()
-        except (FramingError, ConnectionError, OSError):
-            pass  # A dead or malformed session simply ends.
+        except (FramingError, ConnectionError, OSError) as exc:
+            # A dead session used to end silently here, which made
+            # the server look innocent in every post-mortem while
+            # the client failed alone (2026-12-17 hardware run:
+            # three session deaths, empty server log). Record why
+            # it ended: the exception, the last request in, and
+            # the last reply out.
+            self.server.audit(
+                f"SESSION END {type(exc).__name__}: {exc} "
+                f"last_req={self.next_request - 1} "
+                f"last_op={self.last_op:02X} "
+                f"last_reply={self.last_reply} "
+                f"rx={self.rx_frames} tx={self.tx_frames}")
         finally:
             self.close_all()
             try:
@@ -516,6 +529,7 @@ class Session:
             body = self.read_exact(body_len) if body_len else b""
             self.next_request += 1
             self.rx_frames += 1
+            self.last_op = opcode
             self.server.note_rx()
             reply_body, reply_status = self.dispatch(opcode, mapping_id, body)
             kind = KIND_SUCCESS if reply_status == 0 else KIND_ERROR
@@ -526,6 +540,7 @@ class Session:
                               len(reply_body), 0) + reply_body
             self.conn.sendall(out)
             self.tx_frames += 1
+            self.last_reply = (opcode, req_id, reply_status)
             self.server.note_tx()
 
     def close_all(self):
@@ -731,9 +746,16 @@ class Session:
             raise DriveError(ERR_DENIED)
         try:
             record["file"].seek(offset)
-            return record["file"].read(count)
+            data = record["file"].read(count)
         except OSError:
             raise DriveError(ERR_READ_FAULT)
+        if self.server.log_ops:
+            # Per-op tracing is opt-in: at 502 bytes a frame this
+            # floods fast, but it names the exact offset where a
+            # long transfer stops delivering.
+            self.server.audit(f"DREAD map={mapping_id} off={offset} "
+                              f"count={count} -> {len(data)}")
+        return data
 
     def op_dwrite(self, mapping_id, body):
         mapping = self.mapping(mapping_id)
@@ -951,6 +973,9 @@ class Session:
 class DriveServer:
     def __init__(self, config):
         self.host = config.get("listen", "127.0.0.1")
+        # Opt-in per-op audit tracing (DREAD offsets); off by
+        # default because a bulk transfer is thousands of frames.
+        self.log_ops = bool(config.get("log_ops", False))
         self.port = int(config.get("port", 8023))
         self.allow = set(config.get("allow", ["127.0.0.1"]))
         self.profiles = {}  # role -> key (kept in memory only)

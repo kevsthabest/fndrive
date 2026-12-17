@@ -565,6 +565,78 @@ class DriveServerTests(unittest.TestCase):
         self.assertIn("ATTACH role=publisher alias=GAMES", text)
         self.assertNotIn(self.keys["publisher"], text)
 
+    def test_session_end_is_logged_with_reason(self):
+        # Session ends used to be swallowed whole by the run()
+        # handler, so a dead client left an innocent-looking empty
+        # log. The end line now names the exception and where the
+        # frame sequence stopped.
+        c = self.client("reader")
+        frame = HEADER.pack(b"FD", 1, OP_HEALTH, 0, 0, 0, 99, 0, 0)
+        c.sock.sendall(frame)
+        try:
+            c.sock.recv(64)
+        except ConnectionResetError:
+            pass
+        c.close()
+        import time
+        for _ in range(50):
+            text = self.audit.read_text("ascii")
+            if "SESSION END" in text:
+                break
+            time.sleep(0.1)
+        self.assertIn("SESSION END FramingError", text)
+        self.assertIn("request ID out of sequence", text)
+
+
+class LogOpsTests(unittest.TestCase):
+    """Per-op tracing (log_ops) names the offset where a long
+    transfer stops; it is opt-in because it floods by design."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        games = root / "games"
+        games.mkdir()
+        (games / "README.TXT").write_bytes(b"hello dynabook\n")
+        key = secrets.token_hex(16)
+        cls.key = key
+        key_file = root / "publisher.key"
+        key_file.write_text(key, "ascii")
+        cls.audit = root / "audit.log"
+        config = {
+            "listen": "127.0.0.1",
+            "port": 0,
+            "allow": ["127.0.0.1"],
+            "profiles": {"publisher": str(key_file)},
+            "workspaces": {"GAMES": {"path": str(games), "mode": "write",
+                                     "grants": ["publisher"]}},
+            "audit_log": str(cls.audit),
+            "log_ops": True,
+        }
+        cls.server = drive_server.DriveServer(config).start()
+        cls.port = cls.server.port
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+        cls.tmp.cleanup()
+
+    def test_dread_offsets_are_logged(self):
+        c = DriveClient(self.port, self.key)
+        self.addCleanup(c.close)
+        games, _, _ = c.attach("GAMES")
+        reply = c.ok(OP_DOPEN, games,
+                     struct.pack("<B", 0) + p_field("README.TXT"))
+        handle = struct.unpack("<I", reply[:4])[0]
+        c.ok(OP_DREAD, games, struct.pack("<IIH", handle, 0, 100))
+        c.ok(OP_DREAD, games, struct.pack("<IIH", handle, 5, 4))
+        c.close()
+        text = self.audit.read_text("ascii")
+        self.assertIn("DREAD map=1 off=0 count=100 -> 15", text)
+        self.assertIn("DREAD map=1 off=5 count=4 -> 4", text)
+
 
 if __name__ == "__main__":
     unittest.main()

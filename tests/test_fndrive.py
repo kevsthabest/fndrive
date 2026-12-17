@@ -89,6 +89,14 @@ class Dos:
         self.server_port = server_port
         self.sock = None
         self.fn_calls = []              # (fn, seg, off, capacity)
+        # Fault injection: after this many successful DREAD replies
+        # the transport dies (every later send/recv returns FF07),
+        # reproducing a mid-read connection failure on hardware.
+        self.fail_dread_after = None
+        self._send_stream = bytearray()
+        self._recv_stream = bytearray()
+        self._dread_replies = 0
+        self._transport_dead = False
         self.fn_token = 0x4242          # deliberately not the ID 2
         self._setup_memory()
         self.uc.hook_add(UC_HOOK_INTR, self._interrupt)
@@ -319,6 +327,9 @@ class Dos:
         if al in (0x21, 0x22) and self.sock is None:
             self.put("AX", 0xFF09)                  # peer closed
             return
+        if al in (0x21, 0x22) and self._transport_dead:
+            self.put("AX", 0xFF07)                  # injected timeout
+            return
         addr, req = self._req()
         (_size, _timeout, _lport, pport, ip1, ip2, ip3, ip4,
          data_off, data_seg, capacity, _actual, _cb_off, _cb_seg) = req
@@ -334,6 +345,10 @@ class Dos:
                 self.put("AX", 0xFF03)              # invalid argument
                 return
         if al == 0x20:                              # TCP connect
+            self._send_stream.clear()
+            self._recv_stream.clear()
+            self._dread_replies = 0
+            self._transport_dead = False
             try:
                 self.sock = socket.create_connection(
                     (f"{ip1}.{ip2}.{ip3}.{ip4}", pport), timeout=2)
@@ -354,6 +369,12 @@ class Dos:
                 return
             uc.mem_write(addr + 18, struct.pack("<H", len(data)))
             self.put("AX", 0)
+            if data.startswith(b"DRIVE"):
+                # The line phase ends here; everything after is
+                # binary frames. The banner and 200-lines would
+                # otherwise desync the reply-frame counter below.
+                self._recv_stream.clear()
+                self._dread_replies = 0
             return
         if al == 0x22:                              # TCP receive
             try:
@@ -370,6 +391,35 @@ class Dos:
             uc.mem_write(lin(data_seg, data_off), data)
             uc.mem_write(addr + 18, struct.pack("<H", len(data)))
             self.put("AX", 0)
+            # Fault-injection bookkeeping: count completed DREAD
+            # reply frames in the receive stream; reaching the
+            # knob kills the transport for the NEXT chunk. The
+            # stream also carries line-phase remnants (the DRIVE
+            # reply, HEALTH lines), so the parser resyncs on the
+            # frame magic at every boundary.
+            self._recv_stream += data
+            while True:
+                while len(self._recv_stream) >= 2 and \
+                        bytes(self._recv_stream[:2]) != b"FD":
+                    del self._recv_stream[:1]
+                if len(self._recv_stream) < 16:
+                    break
+                if self._recv_stream[2] != 1 or \
+                        self._recv_stream[4] not in (0, 1, 2):
+                    del self._recv_stream[:1]
+                    continue
+                bodylen = struct.unpack_from("<H", self._recv_stream,
+                                             12)[0]
+                if len(self._recv_stream) < 16 + bodylen:
+                    break
+                opcode = self._recv_stream[3]
+                del self._recv_stream[:16 + bodylen]
+                if opcode == 0x12:                  # DREAD reply
+                    self._dread_replies += 1
+                    if (self.fail_dread_after is not None
+                            and self._dread_replies
+                            >= self.fail_dread_after):
+                        self._transport_dead = True
             return
         if al == 0x23:                              # TCP close
             if self.sock is not None:
@@ -791,3 +841,43 @@ def test_write_with_dta_near_segment_end(booted):
     set_sda_name(dos, "N:\\STRADW.BIN")
     dos.call_redirector(0x1113)
     assert dos.get("EFLAGS") & 1 == 0
+
+
+def test_mid_read_transport_failure_returns_error(booted):
+    # Contract amendment (owner's ruling, 2026-12-17): a read chunk
+    # that fails mid-call ends the read with the error, even when
+    # earlier chunks landed. The old confirmed-prefix rule returned
+    # the prefix as a short count, which DOS callers cannot tell
+    # from EOF — on hardware XCOPY filed a 1,295,340-byte prefix
+    # of a 4,196,020-byte WAD as a complete copy. This injects the
+    # hardware case: transport dies after two chunks of an 8 KB
+    # read (158 whole 8 KB reads plus two chunks is exactly the
+    # truncated size the DynaBook produced).
+    dos, server, workspace = booted
+    pattern = bytes((((i >> 9) ^ i) & 0xFF) for i in range(200_000))
+    (workspace["games"] / "MIDFAIL.BIN").write_bytes(pattern)
+    set_sda_name(dos, "N:\\MIDFAIL.BIN")
+    reset_sft(dos, mode=0)
+    dos.call_redirector(0x1116, es=SFT_SEG, di=0)       # open
+    assert dos.get("EFLAGS") & 1 == 0, "open failed"
+    dos.fail_dread_after = 2
+    try:
+        dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=8192)
+    finally:
+        dos.fail_dread_after = None
+    assert dos.get("EFLAGS") & 1 == 1, \
+        "mid-read failure must return an error, not a short count"
+    assert dos.get("AX") == 0x15                # drive not ready
+    # The failed call advances nothing: the handle is dead anyway,
+    # and a short-count position would bless the fake EOF.
+    pos = struct.unpack("<I", dos.uc.mem_read(lin(SFT_SEG, 0x15), 4))[0]
+    assert pos == 0
+    # Session state FAILED, and STATUS retains why: the FNSTACK
+    # code and the opcode in flight when the session died.
+    dos.uc.mem_write(lin(0x8000, 0), bytes(96))
+    dos.put("BX", 0x4644)                       # PV signature 'FD'
+    dos.call_redirector(0x11F3, es=0x8000, di=0, cx=0x5256)
+    block = dos.uc.mem_read(lin(0x8000, 0), 88)
+    assert block[0] == 2                        # session FAILED
+    le_fn, le_op = struct.unpack_from("<HB", block, 84)
+    assert le_fn == 0xFF07 and le_op == 0x12    # timeout, on DREAD

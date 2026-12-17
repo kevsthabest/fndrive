@@ -199,6 +199,10 @@ line_buf        times 162 db 0
 xact_op         db 0
 xact_map        db 0            ; wire mapping ID (0 = session/attach)
 xact_status     dw 0            ; DOS error when kind = 2
+fn_last_code    dw 0            ; result of the most recent FNSTACK call
+last_err_fn     dw 0            ; FNSTACK code captured when the session
+                                ; died (0 = none recorded)
+last_err_op     db 0            ; wire opcode in flight at the time
 deadline_lo     dw 0            ; absolute budget bookkeeping
 deadline_hi     dw 0
 budget_ticks    dw 0
@@ -478,6 +482,10 @@ budget_remaining:
 fn_call:
         mov     ah, FN_AH
         int     2Fh
+        ; Every FNSTACK result lands here first, so sess_fail can
+        ; retain the code that killed the session before cleanup
+        ; makes more calls and overwrites it.
+        mov     [fn_last_code], ax
         ret
 
 ; tcp_send_all: DS:SI -> bytes, CX = count.
@@ -643,6 +651,16 @@ tcp_recv_exact:
 ; and searches die here, the stream is closed best-effort, and the
 ; session stays failed until an explicit MAP or RECONNECT.
 sess_fail:
+        ; Retain why the session died before cleanup overwrites
+        ; the evidence. STATUS surfaces these two values; they are
+        ; the difference between "budget timeout" and "link down"
+        ; when a hardware run ends in a failed session.
+        push    ax
+        mov     ax, [fn_last_code]
+        mov     [last_err_fn], ax
+        mov     al, [xact_op]
+        mov     [last_err_op], al
+        pop     ax
         mov     byte [sess_state], 2
         inc     word [generation]
         push    ax
@@ -1972,8 +1990,16 @@ w_read:
         jb      .finish                 ; short read = EOF
         jmp     .loop
 .xerr:
-        cmp     word [io_total], 0
-        jne     .finish                 ; confirmed prefix is a result
+        ; Amended rule (contract amendment, owner's ruling
+        ; 2026-12-17): a failed chunk ends the read with the
+        ; error, even when earlier chunks landed. The original
+        ; confirmed-prefix rule returned the prefix as a short
+        ; count, which DOS callers cannot tell from end-of-file —
+        ; XCOPY filed a truncated WAD as a complete copy on
+        ; hardware because of it. After a transport failure the
+        ; session is dead and the handle invalid, so the prefix
+        ; could never be followed up anyway; a short count on a
+        ; read now means only a genuine short reply (real EOF).
         pop     bx
         call    frame_set_error
         ret
@@ -3061,7 +3087,9 @@ pv_unmap:
 
 ; pv_status: fill the caller's ES:DI with the status block:
 ; +0 state, +1 mapped count, +2 generation, then 4 x 20-byte
-; records {letter, id, writable, flags, hidden dword, alias[9]}.
+; records {letter, id, writable, flags, hidden dword, alias[9]},
+; then at +84 the retained session-death evidence (FNSTACK code
+; word, opcode byte) for STATUS to print.
 pv_status:
         FRGET   ax, FR_ES
         mov     es, ax
@@ -3120,6 +3148,12 @@ pv_status:
         add     di, 20
         pop     cx
         loop    .rec
+        ; Last-error retention rides after the four records
+        ; (block offset 84): FNSTACK code word, then opcode byte.
+        mov     ax, [last_err_fn]
+        mov     [es:di], ax
+        mov     al, [last_err_op]
+        mov     [es:di+2], al
         call    frame_set_ok
         ret
 
@@ -4082,6 +4116,26 @@ cmd_status:
 .sess_print:
         call    print
         call    print_crlf
+        ; A failed session says why it died, when the resident
+        ; retained a cause (block offsets 84/86).
+        cmp     byte [status_buf], 2
+        jne     .no_lasterr
+        cmp     word [status_buf+84], 0
+        je      .no_lasterr
+        mov     dx, msg_lasterr
+        call    print
+        mov     ax, [status_buf+84]
+        push    ax
+        mov     al, ah
+        call    print_hex2
+        pop     ax
+        call    print_hex2
+        mov     dx, msg_lasterr_op
+        call    print
+        mov     al, [status_buf+86]
+        call    print_hex2
+        call    print_crlf
+.no_lasterr:
         ; one line per mapped letter
         mov     bx, status_buf+4
         mov     cx, 4
@@ -4245,6 +4299,8 @@ msg_sess        db "Session: ", 0
 msg_up          db "up", 0
 msg_down        db "down", 0
 msg_failed      db "FAILED (MAP or RECONNECT to revive)", 0
+msg_lasterr     db "Last error: FN ", 0
+msg_lasterr_op  db " op ", 0
 msg_colon       db ": ", 0
 msg_hidden      db "  hidden=", 0
 msg_unloaded    db "FNDRIVE unloaded.", 0Dh, 0Ah, 0
