@@ -870,3 +870,19 @@ PASS**. New build: FNDRIVE.COM 14,319 bytes, sha256
 5c2c81b1d4d111f086916af30e68b25abe6f91762f6282f2de13837267ecf77e.
 This is the restage candidate; it supersedes 74860e6d, 98572c4f
 and 3e3fa234.
+
+## 2026-12-17 — FNDRIVE seat — bdce903 restaged to hardware
+
+Owner's go in chat this date, following the external review's
+PASS on bdce903. Via AGENTD: the on-machine FNDRIVE.COM was
+hash-confirmed as the old build (74860e6d…), copied to
+C:\FNDRIVE\FNDRIVE.BAK, and replaced; the new file hash-verified
+on the machine as 5c2c81b1d4d111f086916af30e68b25abe6f91762f6282f2
+de13837267ecf77e. The LAZYDOG drive server was restarted on the
+current code (adds TCP_NODELAY; the process from the first
+staging predated it): pid 40004, listening on :18023, error log
+empty. Nothing else on either machine changed.
+
+Awaiting the attended Option 6 run: S6CHECK readings (step 1),
+DOOM from N: (step 4 retest), server-kill and read-only drills
+(step 5 remainder), combined IPX step (step 6).
