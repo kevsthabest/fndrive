@@ -1,10 +1,16 @@
-# FNDRIVE file-session contract · review candidate 1
+# FNDRIVE file-session contract · joint review candidate 2
 
 **Proposed, awaiting agreement.** This is a prerequisite for Phase 1.
 It describes a new host drive mode. Neither stock FNWIFI nor FNOWNER
 implements these frames. [SPEC v0.7](SPEC.md) remains authoritative.
 The fixtures in [tests/wire_review.py](tests/wire_review.py) exercise
 the proposal offline. They are not a server or redirector.
+
+This text supersedes the [FNDRIVE skeleton](https://github.com/kevsthabest/fndrive/blob/ea0d578/WIRE-CONTRACT-DRAFT.md)
+and [candidate 1](https://github.com/kevsthabest/fndrive/blob/5bbaa0d/WIRE-CONTRACT-DRAFT.md).
+The [physical RC8 run](https://github.com/kevsthabest/fndrive/blob/ea0d578/Handoff.md)
+closes the management prerequisite. It tested existing services only.
+D5 stands unchanged. Source placement is outside this agreement.
 
 ## 1. Interoperability boundary
 
@@ -13,7 +19,7 @@ on the PC. Here LAZYDOG must serve the PC folders and DOS initiates TCP.
 The Owner client selects one alias with WORK per connection. Repeating
 WORK would change the context of outstanding handles on other letters.
 Use explicit mapping IDs instead. Never translate drive writes into
-transfer jobs. The host source destination still needs confirmation.
+transfer jobs. Keep existing transfer and management modes unchanged.
 
 Preserve the isolated LAN, source allowlist before authentication,
 existing role keys, offline workspace policy and audit. The RC8 login
@@ -149,12 +155,20 @@ HEALTH uses mapping 0. Validate exactly 13 eight-digit uppercase hex
 words with RC8 bounds. Fields in order are offers, rx, tx, arp, drops, full,
 peak, nested, txerr, retx, badseq, stackfree and lease_ticks.
 The first nine and stackfree fit u16, peak <= 16 and lease_ticks
-<= 777600. retx and badseq fit u32. The host must define meaningful counter sources
-before agreement. A denied check is not a healthy response.
+<= 777600. retx and badseq fit u32. Proposed host convention: count received and transmitted application frames
+in rx and tx modulo 65536, sampled before the HEALTH reply. Report zero
+for unavailable driver, TCP, stack and lease measurements. Zero in these
+fields makes no claim about link quality. A denied check is not a healthy response.
 
 Alias is 1–8 uppercase ASCII letters/digits, label is the alias.
 Effective write permission is the intersection of the role ceiling and
 workspace mode. Never infer write permission from a role name alone.
+Proposed ceiling for the four tested management roles: only publisher
+may mutate. Reader, operator and admin are read-only in drive mode.
+Require an explicit grant for each alias. Reject an unknown role or
+ungranted alias. RC8 management rights grant no drive access by themselves.
+Use the selected profile's credential, never the plain transfer key as
+a fallback. The hardware trial confirmed separate channels.
 Repeat enforcement on every mutation, including truncation. Apply
 Owner root exclusions and audit attach, detach and writes. STATUS can
 use the last attachment's hidden count, explicitly a snapshot.
@@ -170,7 +184,7 @@ After earlier completed chunks report only confirmed progress. Retry
 of uncertain bytes is never automatic. DCLOSE mode 0 closes, 1 flushes
 without invalidating the handle. DATTR 0 gets with attr zero, 1 sets.
 DSEEK does not change a server cursor. Caller maintains SFT position.
-DFIND first uses cursor zero. Next supplies the returned cursor with
+DFIND first uses cursor zero and returns one entry per success. Next supplies the returned cursor with
 zero attr and empty pattern. Four cursors per letter, evict least
 recently used. DFREE reports values clamped by the server against the
 negotiated DOS limits. Require free <= total and nonzero sector geometry.
@@ -233,14 +247,52 @@ INT 24h if invoked. The redirector never calls it directly. The booted
 2046 probe passed a short write and propagated 02h, 13h, 15h and 70h
 through INT 21h without INT 24h. Retry remains unverified. A failed session stays failed until explicit reattachment.
 
-## 6. Decisions required before sign-off
+### Error and retry rules
 
-- Confirm the LAZYDOG host repository and drive-mode endpoint. RC8
-  defines no existing multi-letter binary frame to adopt. Review the
-  proposed banner, transition, role mapping, HEALTH sources and bounds.
-- Confirm OEM case rules, geometry by DOS version, extended open and
-  critical-error propagation with the pinned kernel. Verify the RC8
-  management role re-check separately. Record both parties' sign-off.
-- Keep Phase 2 DSECTOR, MSCDEX and Phase 3 media outside this version.
-  FNSTACK currently has a single UDP socket used by FNIPX. Resolve
-  media coexistence before promising simultaneous IPX and CD audio.
+The status field carries a DOS number, never an ASCII transfer reply.
+Use 12h (18 decimal) for exhausted or evicted searches and 70h
+(112 decimal) for disk full with no progress. Unknown host failures
+map to 1Fh. Hide unrepresentable directory entries before enumeration.
+A policy-blocked path returns 05h. An otherwise valid mutation refused
+by a read-only mapping returns 13h.
+
+If the transport dies, return 15h locally on the failing call unless
+earlier chunks require a short count. Fail further file calls with
+15h until explicit reattachment. After reattachment old handles return
+06h and old searches return 12h. Neither a DOS Retry nor a new connection
+authorizes replay of an unacknowledged mutation. A new application call
+is a separate request. A lost close or write reply proves no outcome.
+
+## 6. Joint review and scope
+
+The skeleton's framing and transport questions are addressed in §§1–3.
+For Phase 1, use one outstanding request, 32-bit byte offsets, an
+explicit end-relative DSEEK and two DCLOSE modes. The volume label
+comes from ATTACH. FAT timestamps and DOS attributes are the only
+metadata representation. The offline check covers byte examples and
+pairing. It does not demonstrate interoperability with a host.
+
+Review the following together before signing.
+
+
+- Confirm the drive-specific endpoint, greeting and binary transition,
+  the proposed role ceiling, and HEALTH counter sources. The reviewed
+  kits have no existing multi-letter binary drive framing to adopt.
+- Confirm supported OEM case tables and per-version geometry clamps.
+  Build 2046 guest evidence covers extended open action 1, disk-space
+  conversion and selected errors. Keep create/replace, media-byte
+  compatibility and INT 24h Retry on the integration test list.
+- Reserve MSCDEX, TOC encoding, DSECTOR addressing and 2048-byte sector
+  chunking for Phase 2. Phase 3 UDP audio must resolve coexistence with
+  FNIPX before concurrent operation is promised. No CD or audio opcode
+  is assigned here.
+
+Both seats must record agreement on the same document revision in
+their respective handoffs. A change to the proposed bytes or semantics
+requires renewed review. Neither the hardware PASS nor this reconciliation
+constitutes signature.
+
+| Reviewer | Status |
+|---|---|
+| FNDRIVE | Pending |
+| FerricNet | Pending |

@@ -3,18 +3,21 @@
 Coordination file for everyone working on this project. Claim a step here
 before starting it; leave the result here when you stop.
 
-## Current state (2026-12-16)
+## Current state (2026-12-17)
 
 - Spec locked: FNDRIVE v0.7 (SPEC.md), all §9 decisions ruled:
   D1 letters N:/O:/P: = GAMES/APPS/FREEDOS · D2 hide non-8.3 in v1, LFN is
   the planned v2 · D3 software mixing for CD audio · D4 Phase 4 optional ·
   D5 separate-repo layout · D6 manual BootSafe discipline satisfies §7.
-- Wire candidate 1 is ready for joint review. Offline fixtures only.
-  Phase 1 waits for agreement and the RC8 management re-check. See
-  the updated prerequisite record below the historical survey.
-- Preparatory work done 2026-12-16: FerricNet server survey (below)
-  and the wire-contract skeleton (`WIRE-CONTRACT-DRAFT.md`, DRAFT
-  only). See the latest prerequisite evidence at the end of this file.
+- RC8 management qualification **PASS** on physical Option 6.
+  The full FNDRIVE seat account is preserved below.
+- [FNSTACK 0.5c](https://github.com/kevsthabest/fnstack/blob/b1681b53f16fbac85452b9af117924f07ca7a6cb/Handoff.md)
+  records **GO** for the shared stack and FNUPPER. This is the technical
+  decision on the phase0 branch. Final combined acceptance is on hold.
+  No separate owner authorization for integration is inferred.
+- [Joint wire candidate 2](WIRE-CONTRACT-DRAFT.md) supersedes both drafts.
+  Joint signature is pending. D5 is unchanged. Source location is parked.
+  Earlier open lists below are historical and superseded by this summary.
 - Sibling repos: `kevsthabest/fnstack`, `kevsthabest/fnipx`. FerricNet
   server: `kevsthabest/dynabook-agentd`. Audio chain: PRs #160/#199/#202/
   #210 in `kevsthabest/ferric-drivers`.
@@ -39,7 +42,8 @@ before starting it; leave the result here when you stop.
 | 2026-12-16 | Codex | Post-FNWIFI management guest recheck | agent/codex/rc8-relaunch | released |
 | 2026-12-17 | Codex | RC8 FreeCOM batch startup | agent/codex/rc8-freecom | released |
 | 2026-12-17 | Codex | RC8 FreeCOM management DHCP | agent/codex/rc8-dhcp | released |
-| 2026-12-17 | Codex | Joint wire candidate and physical evidence | agent/codex/wire-reconciliation | claimed |
+| 2026-12-17 | FNDRIVE seat | RC8 management re-check — physical verification on the DynaBook (owner's direct authorization, this date) | agent/fndrive/rc8-physical-verification | done 2026-12-17, see below |
+| 2026-12-17 | Codex | Joint wire candidate and physical evidence | agent/codex/wire-reconciliation | released |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
@@ -243,3 +247,75 @@ FerricNet should review the one-line guard. No RC8 kit changes.
 
 Static batch, relaunch, direct, role, kernel and wire regressions passed.
 Physical RC8 qualification, host endpoint and joint sign-off remain open.
+
+## RC8 management re-check — physical verification (2026-12-17)
+
+Run on the physical DynaBook (Option 6 boot, real ATHPKT driver) at the
+owner's direct instruction, after the guest-side passes on the
+`agent/codex/rc8-*` branches. Client checks ran from LAZYDOG against
+192.168.2.202:8023. **Verdict: PASS on every leg.**
+
+- **Direct MGMT.BAT startup** — PASS (multiple launches, no recurrence
+  of the RC6-era single-rejected-transmission startup failure; RC8's
+  ACK retry holds on hardware).
+- **DHCP startup** — PASS. Every role launch used `MGMT.BAT DHCP`
+  (FNLEASE native lease, then `FNMGMT /DHCP`); HEALTH showed a live
+  lease with zero tx errors in all four roles.
+- **FNWIFI shutdown → MGMT.BAT** — PASS both directions. FNMGMT
+  reader → ESC stop → standard key restored → `START.BAT` (FNWIFI):
+  PUT 40/40 SHA-256-verified, LIST, GET byte-identical, DELETE clean;
+  the management channel correctly refused under FNWIFI (530). FNWIFI
+  → ESC stop → publisher FNMGMT started cleanly.
+- **Reader** (`C:\TEST`) — PASS: INFO `reader C:\TEST` with clean
+  counters; LIST/GET over the management session (PROBE.TXT 30/30,
+  SHA-256 verified); write refused with 550 on the write verb itself;
+  wrong (publisher) management key refused server-side with 530.
+- **Publisher** (`C:\PUBTEST`) — PASS: INFO; LIST; PUT verified and
+  published, GET back hash-identical, MKDIR, DELETE; diag VER refused
+  550 (operator-only). Note: MKDIR left an empty `PUBDIR` in PUBTEST —
+  the protocol has no rmdir verb.
+- **Operator** (`C:\TEST`) — PASS: INFO with all-zero error counters;
+  LIST/GET verified; PUT refused 550; diag VER, DRIVE and TICKS all
+  answered.
+- **Admin** (`C:\TEST`) — PASS: INFO; LIST/GET verified; PUT refused
+  550 (admin file rights are the read-only base set); named jobs RUN
+  CHECK (Job 1, exit 0) and RUN REPORT (Job 2, exit 0); attended EXEC
+  `DIR C:\TEST` (Job 3, exit 0, console Y within the window); armed
+  one-use reboot — `REBOOT --once` accepted (202, session closed
+  gracefully), the machine rebooted, and `FNBOOT.OK` was verified
+  consumed (absent) on the next AGENTD window.
+- **Clean shutdown** — PASS: every service in the sequence stopped
+  cleanly and the next started without a startup failure; the admin
+  session ended by the reboot protocol's own graceful close.
+
+Corrections to the earlier record, established by this run:
+
+- File legs under FNMGMT ride the **management session**
+  (`fnet.py --management`). The plain peer-key channel answers 530 in
+  management mode by design (FNMGMT publishes no DATA workspace). The
+  2026-12-15 "per-role FNKEY mismatch" diagnosis was therefore wrong;
+  the per-role FNKEY copies in the POLICY sets are harmless but were
+  never the operative fix.
+- The reboot arm file must contain the token: `ECHO ONCE>C:\FNETRC8\FNBOOT.OK`
+  (RC8 `dos/manage.rs` / qualification RC8.md). An empty arm file is
+  refused with 550 — observed once during this run, then corrected.
+- `FNLEASE.DAT` does not survive a clean FNMGMT stop, so repeat
+  `MGMT.BAT DHCP` launches need no manual lease cleanup.
+
+Incidents during the run, both repaired and verified in the same
+AGENTD window: `FNLEASE.COM` was accidentally deleted at the console
+and restored byte-identical (SHA-256 matched the LAZYDOG kit copy);
+a stale `FNOUT.LOG` that would have blocked the admin EXEC was
+renamed to `FNOUTOLD.LOG` during pre-flight. The machine was left in
+its found state: reader policy in `C:\FNETRC8` with the standard
+FNKEY restored and no `FNTASKS.CFG` in the root.
+
+
+## 2026-12-17 — Codex — joint candidate 2
+
+Integrated physical evidence from ea0d578 with the guest work at
+5bbaa0d. Both parents remain in Git history. The single wire draft
+resolves the skeleton's Phase 1 placeholders and explicitly defers
+the CD and media extensions. Six offline wire checks passed, including
+new seek, flush/close and error vectors. No Phase 1 code, deployment,
+owner approval or FerricNet signature included.

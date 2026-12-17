@@ -105,6 +105,26 @@ class Review(unittest.TestCase):
         check(eof,check(READ))
         self.assertNotEqual(eof,frame(0x12,1,2,kind=2,status=2))
 
+    def test_commit_close_and_seek(self):
+        # Mode 0 closes, mode 1 flushes. Independent fixtures. The signed displacement is -7.
+        for seq, body, literal in [
+            (4, b"\x00", "46440115000100000400000005000000 0700000000"),
+            (5, b"\x01", "46440115000100000500000005000000 0700000001"),
+        ]:
+            raw = bytes.fromhex(literal)
+            self.assertEqual(frame(0x15,1,seq,struct.pack("<I",7)+body),raw)
+            check(frame(0x15,1,seq,kind=1),check(raw))
+        seek = bytes.fromhex("46440114000100000600000008000000 07000000 f9ffffff")
+        self.assertEqual(frame(0x14,1,6,struct.pack("<Ii",7,-7)),seek)
+        check(frame(0x14,1,6,struct.pack("<I",93),kind=1),check(seek))
+
+    def test_dos_errors(self):
+        for op, status in [(0x17,0x12),(0x13,0x70),(0x12,0x15),(0x12,0x06)]:
+            raw = frame(op,1,7,kind=2,status=status)
+            self.assertEqual(len(raw),16)
+            self.assertEqual(raw[6:8],bytes([status,0]))
+            check(raw,(op,1,7))
+
     def test_invalid(self):
         bad = [READ+b"x",TRUNCATE+b"\x00",frame(1,0,1,b"x"*513),
                frame(1,1,1),frame(0x12,0,2,READ[16:]),frame(3,0,0),
