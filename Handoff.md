@@ -1165,3 +1165,30 @@ and a clean server record (928 requests / 928 replies). That
 is the old stack's wait-cap failure under the new client, not
 a verdict on b80dea3. Stage A on the configured new stack is
 still owed.
+
+## 2026-12-17 - Luna (FNDRIVE seat) - Stage A on the configured new stack: mixed
+
+First hardware session on the full timeout-audit set (FNUBENCH
+b80dea3 configured, standard FNDRIVE.COM cf66782, cf66782
+server):
+
+- Plain COPY of DOOM1.WAD died at 19:25:55 - server record
+  clean (3,409 requests / 3,409 replies, last DREAD offset
+  1,693,722 served in full, then the stream closed), client
+  STATUS retained FF07 op 12. The b80dea3 wait fix does not
+  eliminate FF07 on hardware under sustained load.
+- After FNDRIVE RECONNECT, XCOPY completed the full file:
+  final DREADs reached offset 4,196,020 with proper EOF reads
+  (0 bytes at the end offset) at 19:35:15, and the local copy
+  measures exactly 4,196,020 bytes. First complete WAD
+  transfer over FNDRIVE on hardware. Byte-hash verification
+  of the local copy is still owed (AGENTD pass).
+
+Stage A verdict so far: the pipeline can complete a sustained
+4 MB transfer end to end (~17 KB/s), but FF07 still kills
+roughly one attempt in two and the standard build's teardown
+makes it fatal. That is exactly the condition Stage B exists
+for: FNDBENCH.COM (continue the in-progress transfer on FF07
+within the original deadline) under the same conditions.
+Still owed: DOOM from N: past R_Init, read-only and
+server-disconnect drills, copies x3 tally, Stage C.
