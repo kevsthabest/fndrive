@@ -886,3 +886,32 @@ empty. Nothing else on either machine changed.
 Awaiting the attended Option 6 run: S6CHECK readings (step 1),
 DOOM from N: (step 4 retest), server-kill and read-only drills
 (step 5 remainder), combined IPX step (step 6).
+
+## 2026-12-17 — FNDRIVE seat — hardware run, step 4 retest: further, new failure
+
+With bdce903 staged, DOOM from N: started cleanly and read far
+past the old failure point: P_Init, V_Init, M_LoadDefaults,
+Z_Init, W_Init ("adding doom1.wad", "shareware version"),
+M_Init all completed — the 64 KiB position defect is dead on
+hardware; the WAD directory and EXE load read correctly over the
+drive. During R_Init (Init DOOM refresh daemon) the machine
+halted with a new signature:
+
+- JemmEx exception 06 at CS:EIP=0681:00000AC5
+- "dos mem corrupt, first_mcb=0292"
+- "PANIC: MCB chain corrupted — System halted"
+- a second exception 06 followed at 03A9:00006E3E
+
+This is DOS memory-chain corruption, not the DOS/4GW GPF of the
+first attempt, and not a data-integrity error the server can
+see. Step 4 is NOT passed. Live candidates, unranked: an overrun
+in a redirector path R_Init's read pattern exercises (large
+multi-chunk reads, interleaved seeks); the resident-presence
+interaction with JemmEx/DOS4GW rather than the read data itself;
+the post-idle HEALTH exchange landing mid-startup. Discriminating
+tests queued for the next boot: (1) COPY the full WAD and EXE
+from N: to C: and verify byte-for-byte against the server
+originals — exonerates or convicts the bulk read path at 4 MB
+scale; (2) DOOM from the C: copies with FNDRIVE loaded and
+mapped — separates resident presence from read traffic; (3) DOOM
+from N: without FNIPX loaded — separates stack interplay.
