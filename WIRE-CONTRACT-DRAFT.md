@@ -193,7 +193,7 @@ of every SDA, SFT, stack or CDS offset. Those require a kernel probe.
 | 1106 / 1107 | DCLOSE close on last reference / flush only |
 | 1108 / 1109 | DREAD / DWRITE, success CF clear and CX count |
 | 110A / 110B | Local advisory success. Reference kernel also passes unlock through 110A's parameter block |
-| 110C | DFREE, AL sectors/cluster, AH media, BX total clusters, CX bytes/sector, DX free clusters |
+| 110C | DFREE, AL sectors/cluster, AH=0 on build 2046, BX total clusters, CX bytes/sector, DX free clusters |
 | 110E / 110F | DATTR **set** / **get** respectively |
 | 1111 / 1113 | DREN / DDEL, reject cross-letter rename locally |
 | 1116 / 1117 / 112E | DOPEN / DCREATE / extended open with action and taken |
@@ -205,6 +205,16 @@ of every SDA, SFT, stack or CDS offset. Those require a kernel probe.
 See [offline prerequisite checks](docs/prerequisite-checks.md) for
 the pinned wrapper results. In particular, 110Fh returns attributes
 in AX and does not initialize DI as an SFT offset.
+
+For 1108h/1109h use the current DTA as the transfer buffer. Advance
+the SFT position by the confirmed byte count on success, including
+short transfers. Leave it unchanged on error. The tested kernel
+restores the DTA but does not advance the position for us.
+
+On build 2046 a failed 11A3h falls back to 110Ch and consumes all
+of AX as sectors per cluster. A media byte of F8h turns 8 into
+63496 here. Keep the high byte clear and check legacy media queries
+before sign-off.
 
 Error status is a positive DOS code in hex. Set CF and AX, never
 return the reference kernel's internal negative value directly.

@@ -33,7 +33,7 @@ before starting it; leave the result here when you stop.
 | Date | Who | Step claimed | Branch | State |
 |---|---|---|---|---|
 | 2026-12-16 | Codex | RC8 binary role checks and kernel evidence | agent/codex/rc8-role-check | released |
-| 2026-12-16 | Codex | Pinned FreeDOS data layout evidence | agent/codex/kernel-layout | claimed |
+| 2026-12-16 | Codex | Pinned FreeDOS data layout evidence | agent/codex/kernel-layout | released |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
@@ -163,3 +163,15 @@ fixtures passed 4/4.
 Next steps are live RC8 role verification, host endpoint selection,
 joint contract approval and booted DOS verification. No live profiles,
 boot files or locked spec changed. Phase 1 remains pending.
+
+## 2026-12-16 — Codex — pinned FreeDOS caller paths
+
+23/23 offline caller cases passed. See [layout evidence](docs/prerequisite-checks.md).
+DOS restores the DTA but the redirector must advance the SFT position.
+The 11A3h fallback uses all of AX from 110Ch. AH=F8h reproduced a
+cluster size of 63496 instead of 8. Draft now requires AH=0 on 2046.
+Wrapper checks, four wire tests and four RC8 offline roles passed again.
+
+Still needed in a booted guest are legacy media queries, real SDA/CDS
+discovery, INT 21h and critical-error behavior. Live RC8 verification
+and joint host/wire decisions remain open. No Phase 1 code or deployment.

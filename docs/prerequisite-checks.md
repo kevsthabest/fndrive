@@ -1,12 +1,13 @@
 # Offline prerequisite evidence, 2026-12-16
 
 Run from the repository root with Python 3.12 and Unicorn 2.1.4.
-Supply local copies of the two inputs. Both scripts check SHA-256
+Supply local copies of the two inputs. Both kernel scripts and the role script check SHA-256
 before emulation and require assertions enabled.
 
 ```text
 python tests/rc8_roles.py PATH_TO_FNMGMT.COM
 python tests/kernel_wrapper.py PATH_TO_KERNEL.SYS
+python tests/kernel_callers.py PATH_TO_KERNEL.SYS
 python tests/wire_review.py -v
 ```
 
@@ -63,3 +64,43 @@ All wrapper groups and four wire fixtures passed. Still verify the
 SDA, SFT and CDS layouts, DOS version handling, real INT 21h calls,
 partial writes and INT 24h retry behavior in a booted guest. Neither
 harness installs FNDRIVE or establishes joint wire approval.
+
+## Build 2046 caller tests, 2026-12-16
+
+The caller harness runs selected KERNEL.SYS machine code with synthetic
+DOS data and INT 2Fh responses. Addresses below are hexadecimal. File
+offsets identify test entry points only. The SDA base at DS:0320 in
+this fixture follows kernel.asm and the observed data references.
+Obtain the actual SDA from INT 21h AX=5D06h during initialization.
+
+| Entry | Cases | Observations |
+|---|---:|---|
+| 4A82 | 10 | Read and write each exercised zero request, zero result, short count, full count and error 15h. |
+| 4F78 | 10 | Open actions 01, 02, 10, 11 and 12 with initial reference counts 0 and 2. |
+| 54B6 | 3 | Extended geometry, legacy fallback and fallback with a nonzero media byte. |
+
+**Transfers.** The SFT chain pointer at DS:002A led to the second
+entry after a six-byte header with stride 3Bh. The fixture supplied
+a live reference at +00, mode at +02, network flag 8000h at +05
+and a 32-bit position at +15. On entry to INT 2Fh, ES:DI and
+SDA+27E pointed to this SFT. SDA+2AE held the original position.
+SDA+0C pointed at the transfer buffer and returned to its previous
+value after success and failure. With a passive responder, the SFT
+position never advanced, even on a full transfer.
+
+**Extended open.** At 112Eh, SDA+2DD, +2DF and +2E1 held action,
+attribute and mode words. With CX=1 on success the caller promoted
+a zero reference count to one and left two unchanged. This test starts
+after path resolution and does not exercise creation or replacement.
+
+**Disk space.** Network bit 8000h at CDS+43 selected 11A3h. The
+result buffer held 1 sector/cluster, 512 bytes/sector, 240000 free
+and 400000 total clusters. On carry the kernel requested 110Ch.
+With AH=0 it stored 8, 512, 30000 and 50000, preserving capacity.
+With AH=F8h it stored F808h (63496) sectors/cluster. The fallback
+copies AX in full, consistent with dosfns.c. Keep AH zero on this
+target and check legacy media queries in a guest.
+
+These tests stop at the transfer return or the open/geometry join
+points. Full INT 21h dispatch, INT 24h, boot-time pointers, path
+handling and installation remain unverified.
