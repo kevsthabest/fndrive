@@ -128,6 +128,11 @@ def build_image(fnbench):
     (WORK / "FNBENCH.COM").write_bytes(fnbench)
     put(WORK / "FNBENCH.COM")
     put(REPO / "FNDRIVE.COM")
+    probe_src = Path(__file__).with_name("probe.asm")
+    if probe_src.exists():
+        nasm = HOME / "workspace/tools/nasm/usr/bin/nasm"
+        run([nasm, "-f", "bin", "-o", WORK / "PROBE.COM", probe_src])
+        put(WORK / "PROBE.COM")
     cfg = (f"SERVER {HOST_IP}\r\nPORT {PORT}\r\nKEYFILE KEY.TXT\r\n"
            f"MAP GAMES N\r\nMAP FREEDOS P\r\n").encode("ascii")
     (WORK / "FNDRIVE.CFG").write_bytes(cfg)
@@ -152,21 +157,28 @@ def build_autoexec():
         "CTTY COM1",
         "FNDRIVE LOAD",
         "FNDRIVE STATUS",
+        "PROBE.COM",
+        "TYPE N:\\PRB.TXT",
+        "DEL N:\\PRB.TXT",
         "DIR N:\\",
         "TYPE N:\\HELLO.TXT",
         "DIR N:\\SUBDIR",
         f"TYPE N:\\CAF{eacute}.TXT",
-        "REN N:\\HELLO.TXT RENAMED.TXT",
-        "DIR N:\\",
         "DIR N:\\HELLO.TXT",
         "ECHO REDIRWRITE > N:\\ECHO.TXT",
         "TYPE N:\\ECHO.TXT",
+        "COPY N:\\HELLO.TXT A:\\H.TXT",
+        "TYPE A:\\H.TXT",
+        "COPY A:\\KEY.TXT N:\\K.TXT",
+        "TYPE N:\\K.TXT",
+        "DEL N:\\K.TXT",
         "COPY N:\\HELLO.TXT N:\\SMALL.TXT",
         "TYPE N:\\SMALL.TXT",
-        "DEL N:\\SMALL.TXT",
         "COPY N:\\BIG.BIN N:\\BIG2.BIN",
         "DIR N:\\BIG2.BIN",
-        "DEL N:\\BIG2.BIN",
+        "REN N:\\HELLO.TXT RENAMED.TXT",
+        "DIR N:\\",
+        "DEL N:\\ECHO.TXT",
         "DIR P:\\",
         "TYPE P:\\FD.TXT",
         "CTTY CON",
@@ -178,13 +190,16 @@ def build_autoexec():
 
 CHECKS = [
     ("stack and redirector loaded", ["FNDRIVE GUEST TEST START"]),
+    ("raw INT 21h probe passed", ["PROBE END", "AX=0020 CF=0"]),
     ("drive letters answered DIR", ["Directory of N:\\"]),
     ("hello file read over the wire", ["Hello from the host workspace."]),
-    ("subdirectory find works", ["INNER.TXT"]),
+    ("subdirectory find works", ["INNER"]),
     ("accented OEM name listed and read",
-     ["CAF", "Cafe file, accented name."]),
-    ("rename took effect on the server", ["RENAMED.TXT"]),
-    ("5000-byte copy listed at full size", ["BIG2.BIN"]),
+     ["CAFÉ", "Cafe file, accented name."]),
+    ("shell redirect write round-trips", ["REDIRWRITE"]),
+    ("small copy read back", ["N:\\SMALL.TXT"]),
+    ("rename took effect on the server", ["RENAMED"]),
+    ("5000-byte copy listed at full size", ["BIG2", "5,000"]),
     ("read-only workspace listed", ["Directory of P:\\"]),
     ("read-only file read", ["Read-only workspace file."]),
     ("guest reached the end marker", ["FNDRIVE GUEST TEST END"]),
@@ -359,14 +374,23 @@ def main():
         print(("PASS " if ok else "FAIL ") + name)
         failed += 0 if ok else 1
     renamed = games / "RENAMED.TXT"
-    copied_gone = not (games / "BIG2.BIN").exists()
-    big_ok = (games / "BIG.BIN").stat().st_size == 5000
+    hello = b"Hello from the host workspace.\r\n"
+    small_ok = (games / "SMALL.TXT").exists() and \
+        (games / "SMALL.TXT").read_bytes() == hello
+    big2 = games / "BIG2.BIN"
+    big_ok = big2.exists() and big2.read_bytes() == \
+        (games / "BIG.BIN").read_bytes()
+    echo_gone = not (games / "ECHO.TXT").exists()
     print(("PASS " if renamed.exists() else "FAIL ")
           + "server workspace shows the rename")
-    print(("PASS " if copied_gone else "FAIL ")
+    print(("PASS " if small_ok else "FAIL ")
+          + "small copy content matches on the server")
+    print(("PASS " if big_ok else "FAIL ")
+          + "5000-byte copy content matches on the server")
+    print(("PASS " if echo_gone else "FAIL ")
           + "server workspace shows the delete")
-    print(("PASS " if big_ok else "FAIL ") + "source file intact")
-    failed += 0 if (renamed.exists() and copied_gone and big_ok) else 1
+    failed += 0 if (renamed.exists() and small_ok and big_ok
+                    and echo_gone) else 1
     print("GUEST RUN", "PASS" if failed == 0 else "INCOMPLETE")
     return 0 if failed == 0 else 1
 

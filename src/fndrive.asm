@@ -1986,6 +1986,8 @@ w_write:
         mov     word [io_total], 0
         FRGET   cx, FR_CX
         mov     [io_want], cx
+        test    cx, cx
+        jz      .zero
 .loop:
         mov     ax, [io_want]
         sub     ax, [io_total]
@@ -1995,6 +1997,7 @@ w_write:
         mov     ax, CHUNK
 .chunk_set:
         mov     [io_chunk], ax
+.send:
         pop     bx
         push    bx
         ; body: handle, offset, count, then the data from the DTA
@@ -2017,12 +2020,15 @@ w_write:
         mov     si, di                  ; ES:SI = source in DTA
         mov     di, body_buf+10
         mov     cx, [io_chunk]
-.copy:
-        mov     al, [es:si]
+        test    cx, cx
+        jz      .copied         ; loop with CX=0 would wrap to 64K and
+.copy:                          ; smear the resident image (the zero
+        mov     al, [es:si]     ; write's first guest run hung here)
         mov     [di], al
         inc     si
         inc     di
         loop    .copy
+.copied:
         pop     di
         pop     si
         pop     cx
@@ -2038,6 +2044,14 @@ w_write:
         cmp     ax, [io_chunk]
         jb      .finish                 ; short write: report prefix
         jmp     .loop
+.zero:
+        ; A zero-count write is DOS's truncate/extend at the current
+        ; position, not a no-op: the contract gives DWRITE count 0
+        ; exactly that meaning, so it must reach the server. FreeCOM
+        ; COPY pre-sizes its target this way; skipping the frame made
+        ; every COPY to a network drive fail as "disc full".
+        mov     word [io_chunk], 0
+        jmp     .send
 .xerr:
         cmp     word [io_total], 0
         jne     .finish
@@ -2054,7 +2068,8 @@ w_write:
         jbe     .size_ok
         mov     [es:di+SFT_SIZE], eax
 .size_ok:
-        FRPUT   FR_CX, ax
+        mov     ax, [io_total]          ; count, not the new position:
+        FRPUT   FR_CX, ax               ; EAX above holds the position
         pop     bx
         call    frame_set_ok
         ret
@@ -2329,13 +2344,15 @@ fnd_alloc:
 ; the redirector. DosFindFirst/Next point the SDA DTA field at the
 ; kernel's own sda_tmp_dm, copy only its first 21 bytes to the user
 ; DTA, and take attr/time/date/size/name from the dirent that sits
-; immediately after it (dosfns.c pop_dmp). So the entry goes at
-; DTA+43 as a struct dirent: 11-byte FCB name (space-padded, no
-; dot), attr at +11, time at +22, date at +24, size at +28. The
-; 21-byte reserved area is stamped separately by dta_mark. Writing
-; the MS-DOS user-DTA layout at +21 instead looks fine to a fixture
-; that reads that layout back, and garbage to the real kernel —
-; proven in the QEMU guest stage, 2026-12-17.
+; immediately after it (dosfns.c pop_dmp). In build 2046 that
+; dirent starts at DTA+21: 11-byte FCB name (space-padded, no dot)
+; at +21, attr at +32, time at +43, date at +45, size at +49. The
+; offsets were read off a pattern-fill diagnostic in the QEMU guest
+; (2026-12-17): DIR displayed the pattern bytes at exactly those
+; positions. The 21-byte search record before it is stamped
+; separately by dta_mark. Writing the MS-DOS user-DTA layout (attr
+; at +21, ASCIIZ name at +30) instead looks fine to a fixture that
+; reads that layout back, and garbage to the real kernel.
 fill_dta_entry:
         push    bx
         push    cx
@@ -2345,19 +2362,28 @@ fill_dta_entry:
         mov     bx, si          ; BX = M
         call    get_dta         ; ES:DI = DTA (the kernel's sda_tmp_dm)
         mov     al, [bx]
-        mov     [es:di+43+11], al       ; dir_attrib
+        mov     [es:di+21+11], al       ; dir_attrib
         mov     ax, [bx+1]
-        mov     [es:di+43+22], ax       ; dir_time
+        mov     [es:di+21+22], ax       ; dir_time
         mov     ax, [bx+3]
-        mov     [es:di+43+24], ax       ; dir_date
+        mov     [es:di+21+24], ax       ; dir_date
         mov     eax, [bx+5]
-        mov     [es:di+43+28], eax      ; dir_size
-        add     di, 43                  ; DI -> dir_name
+        mov     [es:di+21+28], eax      ; dir_size
+        add     di, 21                  ; DI -> dir_name
         mov     si, dx                  ; SI -> dotted name
+        push    dx
+        mov     dx, cx                  ; DX = name bytes remaining
         xor     cx, cx                  ; CX = field position 0..10
+        ; The name is a counted string, not NUL-terminated: the reply
+        ; buffer is reused, so bytes past the count are the previous
+        ; entry's tail (a guest DIR showed SUBDIR with a stale TXT
+        ; extension before this bound existed). DX == 0 ends the name
+        ; exactly like a NUL does.
 .stem:
         cmp     cx, 8
         jae     .ext
+        test    dx, dx
+        jz      .padstem
         mov     al, [si]
         test    al, al
         jz      .padstem
@@ -2365,11 +2391,13 @@ fill_dta_entry:
         je      .dot
         mov     [es:di], al
         inc     si
+        dec     dx
         inc     di
         inc     cx
         jmp     .stem
 .dot:
         inc     si                      ; skip the dot
+        dec     dx
 .padstem:
         cmp     cx, 8
         jae     .ext
@@ -2378,17 +2406,23 @@ fill_dta_entry:
         inc     cx
         jmp     .padstem
 .ext:
+        test    dx, dx
+        jz      .padext
         cmp     byte [si], '.'          ; an 8-char stem leaves the
         jne     .extchar                ; dot unconsumed: skip it
         inc     si
+        dec     dx
 .extchar:
         cmp     cx, 11
         jae     .done
+        test    dx, dx
+        jz      .padext
         mov     al, [si]
         test    al, al
         jz      .padext
         mov     [es:di], al
         inc     si
+        dec     dx
         inc     di
         inc     cx
         jmp     .ext
@@ -2400,6 +2434,7 @@ fill_dta_entry:
         inc     cx
         jmp     .padext
 .done:
+        pop     dx
         pop     es
         pop     di
         pop     si

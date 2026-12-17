@@ -331,6 +331,79 @@ Full suite green on the merged tip: 35/35 pytest (9 redirector +
 26 server) and 6/6 wire fixtures. The guest-stage item list in the
 Codex section above is unchanged; QEMU still needs the owner's go.
 
+## 2026-12-17 — FNDRIVE seat — QEMU guest integration stage PASS
+
+Owner's typed go ("Yes — run the QEMU guest integration stage",
+2026-12-17 13:29 AST). Harness: `guest/run_guest.py` boots the pinned
+build-2046 KERNEL.SYS (hash-checked at image build) under QEMU i386
+with an ISA NE2000 + Crynwr driver, FNSTACK configured for QEMU
+user networking (guest 10.0.2.15, peer 10.0.2.2), and the real
+`server/drive_server.py` on the host. FNDRIVE.COM 14,261 bytes,
+SHA-256 74860e6d371ced9d2863461e41fb1d2c70914b61d7537aec7ffcf6832cbcc5da.
+Full suite on this tip: 36/36 pytest, 6/6 wire fixtures.
+
+Result: **GUEST RUN PASS, 17/17 checks**, reproducible across runs.
+Letters N: (GAMES, writable) and P: (FREEDOS, read-only) attach at
+LOAD and publish in the real kernel's CDS. Verified end-to-end in
+the guest: DIR with correct names/sizes/dates and volume labels,
+subdirectory find, TYPE of a CP437 accented name (CAFÉ.TXT), shell
+redirect write, REN, DEL, small COPY and a 5,000-byte COPY with
+byte-identical content confirmed on the server side, read-only
+letter reads. Live find (SDA+24Dh) and rename (SDA+11Eh) are
+confirmed against the real kernel — the guest-stage items from the
+search-mask section above are closed for find/rename and CDS
+publication.
+
+Three defects were found and fixed during the stage, each invisible
+to the emulator fixture for the same shared-assumption reason as
+the earlier u16 and SAttr catches:
+
+1. Server DFIND treated the kernel's expanded pattern
+   `????????.???` as a dotted regex, so no name ever matched and
+   every DIR failed. The server now matches on true 11-byte FCB
+   forms (`*` fills its part with `?`). The fixture had written
+   `*.TXT` into the SDA itself, skipping kernel canonicalization.
+2. Find results were written in the MS-DOS user-DTA layout at the
+   SDA buffer; build 2046's kernel reads a dirent immediately after
+   the 21-byte search record (name at DTA+21, attr +32, time +43,
+   date +45, size +49). Proven with a pattern-fill diagnostic in
+   the guest (each byte written as its own offset). `fill_dta_entry`
+   now writes that layout and bounds the counted name by its length
+   — the reply buffer is reused, so an unbounded copy picked up the
+   previous entry's tail (a DIR showed SUBDIR with a stale TXT
+   extension).
+3. FreeCOM COPY failed to any network target with "disc full".
+   COPY pre-sizes its target via lseek + a zero-count write
+   (copy.c sizeChanged block); `w_write` swallowed CX=0 locally, so
+   the DWRITE-0 truncate never reached the server, and its finish
+   path returned the new SFT position in CX instead of the byte
+   count. Both fixed; a zero-count write now sends one DWRITE with
+   count 0 (the contract's set-length form) and reports 0. The
+   first fix attempt hung the guest: the data-copy loop ran with
+   CX=0 and `loop` wrapped to 64K, smearing the resident image;
+   the loop now skips on zero. Regression test:
+   `test_zero_write_truncates_and_write_reports_count`.
+
+Two suspected defects were investigated and cleared with evidence:
+- Extended open (112Eh): a probe set 6C00h's registers MS-DOS-style
+  (action in CX) and got action 0. Ground truth from the booted
+  kernel: 6C00h takes the action in DX and the create attribute in
+  CX (stored at SDA+2DFh with the archive bit set); with the
+  correct registers the SDA words at +2DDh/+2DFh/+2E1h hold exactly
+  (action, attr, mode). `w_xopen` was never wrong.
+- Seeks: the booted kernel emits no redirector call for INT 21h
+  42h — position is kernel-local in the SFT and read/write carry
+  it. The 1121h wrapper exists but the full 42h path does not use
+  it for these SFTs.
+
+Still open after this stage: INT 24h retry behaviour (never
+triggered; the redirector returns errors directly per contract §5
+and the session-failure path is covered by the fixture's 15h
+test), and country-table case folding beyond CP437 (the guest ran
+code page 437; the accented-name round trip passed there). DOOM
+from a network letter and the failure drills remain hardware-stage
+items, needing the owner's go.
+
 ## Historical preparatory survey — FerricNet server source (2026-12-16)
 
 Surveyed firsthand by reading text only: `kevsthabest/dynabook-agentd`

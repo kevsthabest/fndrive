@@ -505,6 +505,39 @@ def test_create_write_readback_delete(booted):
     assert not (workspace["games"] / "NEW.TXT").exists()
 
 
+def test_zero_write_truncates_and_write_reports_count(booted):
+    # Regression (guest stage, 2026-12-17): FreeCOM COPY pre-sizes its
+    # target with a zero-count write at the seeked position. The
+    # redirector used to swallow it locally (no DWRITE frame, so no
+    # truncation) and to return the new SFT position instead of the
+    # byte count, which made every COPY to a network drive fail.
+    dos, server, workspace = booted
+    set_sda_name(dos, "N:\\TRUNC.TXT")
+    reset_sft(dos, mode=2)
+    dos.call_redirector(0x1117, es=SFT_SEG, di=0, cx=0)
+    assert dos.get("EFLAGS") & 1 == 0, "create failed"
+    dos.uc.mem_write(lin(DTA_SEG, 0), b"abc")
+    dos.call_redirector(0x1109, es=SFT_SEG, di=0, cx=3)
+    assert dos.get("CX") == 3
+    # seek to position 1 (end-relative -2), then truncate there
+    dos.call_redirector(0x1121, es=SFT_SEG, di=0, cx=0xFFFF, dx=(-2) & 0xFFFF)
+    assert (dos.get("DX") << 16 | dos.get("AX")) == 1
+    dos.call_redirector(0x1109, es=SFT_SEG, di=0, cx=0)
+    assert dos.get("EFLAGS") & 1 == 0
+    assert dos.get("CX") == 0, "zero write must report zero bytes"
+    # write at a nonzero position must report the count, not position
+    dos.uc.mem_write(lin(DTA_SEG, 0), b"xy")
+    dos.call_redirector(0x1109, es=SFT_SEG, di=0, cx=2)
+    assert dos.get("CX") == 2
+    dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+    assert (workspace["games"] / "TRUNC.TXT").read_bytes() == b"axy"
+    # the workspace fixture is module-scoped: leave it as found, or
+    # the find test's enumeration gains an unexpected second entry
+    dos.call_redirector(0x1113)
+    assert dos.get("EFLAGS") & 1 == 0
+    assert not (workspace["games"] / "TRUNC.TXT").exists()
+
+
 def test_dfree_both_forms(booted):
     dos, server, workspace = booted
     dos.call_redirector(0x110C, es=CDS_SEG, di=13 * 88)
@@ -527,9 +560,9 @@ def test_find_first_next_and_label(booted):
     set_sda_name(dos, "N:\\*.TXT")
     dos.call_redirector(0x111B)
     assert dos.get("EFLAGS") & 1 == 0, "find first failed"
-    # The kernel reads the entry from the dirent after sda_tmp_dm
-    # (DTA+43): 11-byte FCB name, attr at +11. See fill_dta_entry.
-    fcb = bytes(dos.uc.mem_read(lin(DTA_SEG, 43), 11))
+    # The kernel reads the entry from the dirent right after the
+    # 21-byte search record (DTA+21): FCB name, attr at +11.
+    fcb = bytes(dos.uc.mem_read(lin(DTA_SEG, 21), 11))
     name1 = fcb[:8].rstrip(b" ") + b"." + fcb[8:].rstrip(b" ")
     assert name1 == b"HELLO.TXT"
     dos.call_redirector(0x111C)
@@ -541,10 +574,10 @@ def test_find_first_next_and_label(booted):
     set_sda_name(dos, "N:\\*.*")
     dos.call_redirector(0x111B)
     assert dos.get("EFLAGS") & 1 == 0
-    fcb = bytes(dos.uc.mem_read(lin(DTA_SEG, 43), 11))
+    fcb = bytes(dos.uc.mem_read(lin(DTA_SEG, 21), 11))
     label = fcb.rstrip(b" ")
     assert label == b"GAMES"
-    attr = bytes(dos.uc.mem_read(lin(DTA_SEG, 43 + 11), 1))[0]
+    attr = bytes(dos.uc.mem_read(lin(DTA_SEG, 21 + 11), 1))[0]
     assert attr == 0x08
 
 
