@@ -56,10 +56,22 @@ def hard_drive(boot, profiles):
     fat.append(0xfff)
     vol[35*512:35*512+64] = entry(b'.          ',4)+entry(b'..         ',3)
     for i, (name, data) in enumerate(profiles):
-        assert 0 < len(data) <= 512 and i < 13
+        assert data and i < 13
         cluster = len(fat)
+        if name == b'ATHPKT  COM':
+            # The batch tests provide a status stub under C:\\SAWIFI.
+            vol[19*512+64:19*512+96] = entry(b'SAWIFI     ',cluster)
+            fat.append(0xfff)
+            p = (31+cluster)*512
+            vol[p:p+64] = entry(b'.          ',cluster)+entry(b'..         ',0)
+            p += 64
+            cluster += 1
+        else:
+            p = pos+96+i*32
+        end = cluster + (len(data)+511)//512
+        assert end <= 2849
+        fat.extend(range(cluster+1, end))
         fat.append(0xfff)
-        p = pos+96+i*32
         vol[p:p+32] = entry(name,cluster,len(data))
         p = (31+cluster)*512
         vol[p:p+len(data)] = data

@@ -37,7 +37,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-16 | Codex | Booted FreeDOS prerequisite probe | agent/codex/guest-probe | released |
 | 2026-12-16 | Codex | RC8 roles under booted FreeDOS | agent/codex/rc8-guest | released |
 | 2026-12-16 | Codex | Post-FNWIFI management guest recheck | agent/codex/rc8-relaunch | released |
-| 2026-12-17 | Codex | RC8 FreeCOM batch startup | agent/codex/rc8-freecom | claimed |
+| 2026-12-17 | Codex | RC8 FreeCOM batch startup | agent/codex/rc8-freecom | released |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
@@ -217,3 +217,14 @@ role cases in both configurations. Prior offline suites passed again.
 No reproduction of the launch failure under DOS EXEC with a simulated
 packet driver. Physical ATHPKT and batch startup remain unverified.
 Live RC8 sign-off and host/wire decisions remain pending.
+
+## 2026-12-17 — Codex — stock RC8 batch startup PASS in FreeCOM
+
+[Reproduction and trace](docs/prerequisite-checks.md). FreeCOM 0.86
+ran MGMT.BAT directly and after START.BAT for all four roles, 8/8.
+Both launchers passed the expected lease argument and stopped before
+service EXEC when the ATHPKT fixture returned 1. No reproduction under
+the static lease guest setup. Prior suites passed again.
+
+Physical RC8 role and post-FNWIFI confirmation with real ATHPKT
+remain open. No hardware changes, host decision or wire sign-off.

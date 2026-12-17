@@ -213,3 +213,48 @@ For physical qualification record the direct and post-FNWIFI outcomes
 separately. Note the active profile, READY, role, root, HEALTH result,
 STOPPED, and any TX or guard event. Keep keys and private profiles out
 of the report. No physical qualification is claimed here.
+
+## FreeCOM 0.86 batch startup, 2026-12-17
+
+[Guest trace](../tests/evidence/rc8-freecom-2046.txt)
+
+```text
+python tests/rc8_batch.py KERNEL.SYS FERRIC-DOS-PXE.IMG RC8_FERRIC_NET_DIR
+```
+
+Use the pinned kernel and PXE image from the boot probe. The kit
+directory contains dos/FNWIFI.COM, dos/FNMGMT.COM and the two BATs
+under wifi. The script pins both COMs as above and checks these inputs
+by SHA-256 before boot.
+
+| Input | SHA-256 |
+|---|---|
+| COMMAND.COM, 85684 bytes at image offset 89088 | fc74a98b51fc10119ea2e52554915d6a405eebdb58f44b03109b952f10835c21 |
+| START.BAT | 1cf07131c276ce13713b3b0ef67b66bfec41ed5137a9a5027848628477996c1c |
+| MGMT.BAT | 1f8d5e8c910434aed1a038e6d5ab5f8a80e8dc90cc1f2d8019d602bd5f239a07 |
+
+FreeCOM executes an in-memory AUTOEXEC.BAT on A: with MTCPCFG set
+to C:\FNETRC8\LEASE.CFG. It calls the stock batch files on C:.
+A marker COM signals each return to AUTOEXEC. The test checks the
+actual EXEC parameter block for exactly one leading space and the
+lease path, with no trailing bytes. The harness flushes Unicorn's
+translated instruction cache at EXEC boundaries because the BIOS
+fixture writes over previously executed memory when DOS reuses a
+child segment. The DOS instance persists through each pair.
+
+- Four direct MGMT launches and four START then MGMT sequences
+  passed, one per role in each group. FNWIFI used DIAG. Both
+  services reached READY and released their two packet handles on
+  Escape. Their batch files printed the expected success messages.
+- Only publisher created SAMPLE. The test verifies the FAT12 result
+  separately from the server reply.
+- A ninth boot provided ATHPKT exit status 1. Each batch file printed
+  its stop message. Neither service was executed.
+- The earlier direct EXEC, role, kernel and wire suites also passed.
+  The original boot probe trace matched byte for byte after LF normalization.
+
+The five-byte ATHPKT stand-in returns a controlled status. The INT 60h
+packet driver and network peer remain simulated. The test covers the
+static lease launch path only. It does not exercise DHCP, the actual
+ATHPKT status utility, hardware callbacks or the DynaBook profile.
+The earlier startup failure did not reproduce under these conditions.

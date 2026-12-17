@@ -1,0 +1,21 @@
+reader PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+PASS MGMT reader FAT12 and shutdown
+publisher PASS ROLE, PWD, HEALTH, MKDIR 200 Created
+PASS MGMT publisher FAT12 and shutdown
+operator PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+PASS MGMT operator FAT12 and shutdown
+admin PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+PASS MGMT admin FAT12 and shutdown
+FNWIFI PASS AUTH, HEALTH
+reader PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+PASS START -> MGMT reader FAT12 and shutdown
+FNWIFI PASS AUTH, HEALTH
+publisher PASS ROLE, PWD, HEALTH, MKDIR 200 Created
+PASS START -> MGMT publisher FAT12 and shutdown
+FNWIFI PASS AUTH, HEALTH
+operator PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+PASS START -> MGMT operator FAT12 and shutdown
+FNWIFI PASS AUTH, HEALTH
+admin PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+PASS START -> MGMT admin FAT12 and shutdown
+PASS both batch files stopped before service EXEC on ATHPKT status 1
