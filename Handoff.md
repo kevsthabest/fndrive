@@ -192,6 +192,37 @@ Next slice: 1b, the DOS redirector (FNDRIVE.COM) against FNSTACK's
 D7 contract and the pinned build-2046 kernel; its guest and hardware
 stages return to the owner for a go as they arise.
 
+### Slice 1a corrections incorporated (2026-12-17, Codex rounds)
+
+Three correction rounds by the Codex seat were fast-forwarded into
+this branch (tip 30a5caf), each verified firsthand by the FNDRIVE
+seat before incorporation — contract text re-read, diffs inspected,
+suites re-run on the merged tip (26/26 server tests, 6/6 wire
+fixtures):
+
+1. **Counted strings are u16** (`agent/codex/counted-strings`,
+   2a075c5). Slice 1a's server and its test client both encoded the
+   S/P length prefix in one byte; the signed contract §4 defines
+   S = u (16-bit) count. The shared mistake is exactly why the
+   original tests passed — the lesson is recorded: a client written
+   from the same reading as the server cannot catch a framing
+   misreading; the wire fixtures are the independent check.
+2. **OEM filenames** (`agent/codex/oem-names`, b574ee6). Paths are
+   decoded/encoded with the session's negotiated code page (CP437 /
+   CP850) instead of ASCII; accented names and directories work,
+   and case-fold collisions under the active code page are hidden
+   and overwrite-protected.
+3. **File I/O semantics** (`agent/codex/file-io`, 30a5caf).
+   Write-only handles no longer permit reads (access enforced at
+   open and per verb), disk-full returns 70h, and end-relative
+   DSEEK resolves against the open handle rather than the pathname.
+   The suite now also covers a 502-byte transfer across a simulated
+   256-byte transport window.
+
+Still open from these rounds: FreeDOS country-table compatibility
+of the OEM handling — a guest-stage verification item, carried into
+slice 1b's test list.
+
 ## Historical preparatory survey — FerricNet server source (2026-12-16)
 
 Surveyed firsthand by reading text only: `kevsthabest/dynabook-agentd`
