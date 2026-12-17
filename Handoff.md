@@ -994,3 +994,21 @@ side retransmission/reset capture (cross-seat ask to the FNSTACK
 seat), DOOM R_Init's MCB halt (may or may not share the root),
 and the remaining qualification steps (server-kill and read-only
 drills, S6CHECK readings, combined step 6).
+
+## 2026-12-17 — FNDRIVE seat — f9639fc restaged, instrumented server live
+
+Owner's go in chat. Via AGENTD: the on-machine FNDRIVE.COM
+(5c2c81b1…, the bdce903 build) was copied to FNDRIVE.BK2 and
+replaced; the new build hash-verified on the machine as
+e9aba885b869d4eddaa15473f17c4c33370d3bc50df60cdc09cad8389bef88c6.
+The LAZYDOG drive server was restarted on the f9639fc code
+(pid 43688, :18023, error log empty) with **log_ops enabled** in
+the hardware config, so the next run's audit log carries every
+DREAD offset plus SESSION END reasons.
+
+Step 1 (S6CHECK readings) is deferred by the owner's call this
+date — he reports over 580 KiB free at the last check with the
+residents loaded, so the memory ladder is not the open
+question. The run's purpose is evidence: DOOM from N: or a bulk
+WAD copy, and if the session dies, STATUS's retained error and
+the server's SESSION END line name the killer.
