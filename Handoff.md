@@ -1012,3 +1012,34 @@ residents loaded, so the memory ladder is not the open
 question. The run's purpose is evidence: DOOM from N: or a bulk
 WAD copy, and if the session dies, STATUS's retained error and
 the server's SESSION END line name the killer.
+
+## 2026-12-17 — FNDRIVE seat — hardware run 3: both ends captured the stall
+
+The instrumented build (e9aba885…) ran the WAD copy. The copy
+died again — C:\DOOM1.WAD stopped at 2,359,296 bytes — but this
+time both ends left evidence, and they agree:
+
+- **Server**: 4,787 requests in, 4,787 replies out, zero
+  errors. The last DREAD (offset 2,370,842, 502 bytes) was
+  served in full at 17:18:48; the session then ended
+  "FramingError: stream closed mid-frame" — the stream closed
+  while the server waited for the next request.
+- **Client**: STATUS retained **Last error: FN FF07 op 12** —
+  an FNSTACK timeout inside a DREAD transaction.
+
+Verdict: no desync, no server fault, no offset accounting
+defect. A DREAD transaction waited out its deadline (FF07)
+under sustained load and sess_fail tore the session down;
+the server saw the resulting close. The failure point moved
+again (1,295,340 bytes in run 2, ~2.37 MB here), so this is
+not a byte-count cliff — both deaths came minutes into a
+sustained transfer. Leading suspect: a lost segment on Wi-Fi
+that FNSTACK's TCP does not recover within the transaction
+deadline. Settling that needs FNSTACK-side retransmission /
+timeout evidence — a cross-seat ask to the FNSTACK seat.
+
+Design note, recorded not decided: one timed-out transaction
+currently costs the whole session. DREAD is offset-addressed
+and side-effect-free, so a fresh request after a timeout is
+semantically safe; whether the session model should ride out
+a single timeout is an owner/contract question.
