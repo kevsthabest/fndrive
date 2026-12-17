@@ -1219,3 +1219,21 @@ at the correct offset on the same session and completed.
 No SESSION END for this session. That is the continue-on-FF07
 behaviour working on hardware, first try. Copies 2-3 of the
 Stage B tally still running/owed.
+
+## 2026-12-17 - Luna (FNDRIVE seat) - Stage B: 3/3 complete
+
+Copies 2 and 3 also completed on the same FNDBENCH session
+(EOF reads at offset 4,196,020 at 19:51:32 and 19:55:08;
+copy 3's final chunk 230 bytes at 4,195,790). The session
+never ended - SESSION END count unchanged across all three
+copies. Copy 2 showed no 3+ second stalls; copy 1's 5-second
+stall remains the one ridden-through event.
+
+Stage B verdict: FNDBENCH (continue-on-FF07 within the
+original deadline) passes the sustained-transfer test that
+the standard build fails two times in three. The experimental
+behaviour is proven on hardware; promoting it into the
+standard build / amending contract section 2 is the owner's
+decision, not taken here. Still owed from the plan: DOOM
+from N: past R_Init, read-only and server-disconnect drills,
+byte-hash verification of the copied WADs, Stage C (FNIPX).
