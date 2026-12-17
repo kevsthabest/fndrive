@@ -200,7 +200,7 @@ of every SDA, SFT, stack or CDS offset. Those require a kernel probe.
 | 111B / 111C | DFIND first / next, local volume label from attach |
 | 111D / 1120 / 1122 | Close all / flush all / process end, scope by owner and references |
 | 1121 / 1123 | DSEEK end relative / local canonicalization for owned paths |
-| 11A3 | DFREE, AX:BX total sectors, CX:DX free sectors, SI bytes/sector. Verify in guest before advertising |
+| 11A3 | DFREE, AX:BX total sectors, CX:DX free sectors, SI bytes/sector. Booted 2046 fixture passed |
 
 See [offline prerequisite checks](docs/prerequisite-checks.md) for
 the pinned wrapper results. In particular, 110Fh returns attributes
@@ -213,8 +213,8 @@ restores the DTA but does not advance the position for us.
 
 On build 2046 a failed 11A3h falls back to 110Ch and consumes all
 of AX as sectors per cluster. A media byte of F8h turns 8 into
-63496 here. Keep the high byte clear and check legacy media queries
-before sign-off.
+63496 here. Keep the high byte clear. The booted 1Ch query returned
+media byte zero. Check application compatibility before sign-off.
 
 Error status is a positive DOS code in hex. Set CF and AX, never
 return the reference kernel's internal negative value directly.
@@ -229,9 +229,9 @@ return the reference kernel's internal negative value directly.
 | 50 / 57 / 70 | Already exists / invalid parameter / disk full |
 
 Ordinary errors return directly. For critical failures let DOS own
-INT 24h if invoked. The redirector never calls it directly. Confirm
-INT 21h propagation, partial writes and INT 24h Retry on the pinned
-kernel. A failed session stays failed until explicit reattachment.
+INT 24h if invoked. The redirector never calls it directly. The booted
+2046 probe passed a short write and propagated 02h, 13h, 15h and 70h
+through INT 21h without INT 24h. Retry remains unverified. A failed session stays failed until explicit reattachment.
 
 ## 6. Decisions required before sign-off
 

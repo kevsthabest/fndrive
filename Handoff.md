@@ -34,7 +34,7 @@ before starting it; leave the result here when you stop.
 |---|---|---|---|---|
 | 2026-12-16 | Codex | RC8 binary role checks and kernel evidence | agent/codex/rc8-role-check | released |
 | 2026-12-16 | Codex | Pinned FreeDOS data layout evidence | agent/codex/kernel-layout | released |
-| 2026-12-16 | Codex | Booted FreeDOS prerequisite probe | agent/codex/guest-probe | claimed |
+| 2026-12-16 | Codex | Booted FreeDOS prerequisite probe | agent/codex/guest-probe | released |
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 
@@ -176,3 +176,16 @@ Wrapper checks, four wire tests and four RC8 offline roles passed again.
 Still needed in a booted guest are legacy media queries, real SDA/CDS
 discovery, INT 21h and critical-error behavior. Live RC8 verification
 and joint host/wire decisions remain open. No Phase 1 code or deployment.
+
+## 2026-12-16 — Codex — FreeDOS 2046 boot probe PASS
+
+[Procedure and trace](docs/prerequisite-checks.md). Booted the pinned
+kernel from an in-memory FAT12 floppy under Unicorn. Actual INT 21h
+dispatch passed discovery, local file control, N: geometry including
+fallback, short transfers, EOF, seek, extended open, close and four
+errors. BIOS and network responses were simulated. No INT 24h occurred.
+Caller, wrapper, wire and offline RC8 checks passed again.
+
+Still open are live RC8 management verification, host endpoint and
+joint contract approval. Keep INT 24h retry and media-byte application
+compatibility on the integration checklist. No Phase 1 implementation.

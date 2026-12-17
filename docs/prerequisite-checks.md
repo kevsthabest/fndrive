@@ -104,3 +104,37 @@ target and check legacy media queries in a guest.
 These tests stop at the transfer return or the open/geometry join
 points. Full INT 21h dispatch, INT 24h, boot-time pointers, path
 handling and installation remain unverified.
+
+## Booted FreeDOS 2046 probe, 2026-12-16
+
+[Captured interrupt trace](../tests/evidence/guest-2046.txt)
+
+```text
+python tests/guest_probe.py PATH_TO_KERNEL.SYS PATH_TO_FERRIC-DOS-PXE.IMG
+```
+
+Python 3.12 and Unicorn 2.1.4. Use the pinned kernel above. Only
+the first sector of ferric-dos-pxe.img is read, SHA-256
+`da658ac4655224c058a75dbd9b810816ae617a6e4dccbb4c04f8e4836dd9cfa1`.
+No input files are modified. The script constructs a blank FAT12
+floppy in memory with that boot sector, KERNEL.SYS, CONFIG.SYS,
+a six-byte test shell and a local file. Execution starts at 7C00h.
+The BIOS is simulated. The shell issues actual INT 21h instructions.
+A Python fixture supplies INT 2Fh responses for a synthetic N: after
+the local A: control. No FNDRIVE TSR, FNSTACK or host service runs.
+
+| Check | Observed result |
+|---|---|
+| 5D06h and 52h | Discovered the SDA and List of Lists. Checked current PSP, LASTDRIVE=Z and an unused N: entry at CDS stride 88. Addresses in the trace apply only to this run. |
+| Local control | Opened, read all 12 known bytes and closed A:\CHECK.TXT. |
+| 36h and 1Ch | 8 sectors per cluster, 512 bytes per sector, 50000 clusters. The legacy media byte was zero. |
+| 7303h | 11A3h success and 110Ch fallback both represented 400000 sectors total and 240000 free. |
+| 3Dh, 3Fh, 42h, 40h | Short read of 7, current position 7, EOF, then a short write of 3 out of 7. The fixture updated the SFT position. |
+| 6C00h and 3Eh | Extended open returned action 1. Closing released the reference. |
+| Failure paths | Read 15h, write 13h and 70h, open 02h returned carry and the exact error to the application. Transfer errors preserved position 10 and restored the DTA. |
+
+The responder declined 1123h so DOS canonicalized the test path.
+No software INT 24h occurred for these four responses. This does
+not establish critical-error retry behavior. Real network I/O,
+an installed redirector, other DOS versions and application
+compatibility with media byte zero remain untested.
