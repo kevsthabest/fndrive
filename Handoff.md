@@ -223,6 +223,83 @@ Still open from these rounds: FreeDOS country-table compatibility
 of the OEM handling — a guest-stage verification item, carried into
 slice 1b's test list.
 
+## Phase 1 slice 1b — DOS redirector FNDRIVE.COM (claimed 2026-12-17)
+
+Claimed by the FNDRIVE seat on this branch, on the owner's typed yes
+in the seat chat (the runtime execution-risk flag for this stage was
+cleared there; the work runs directly from that chat). Scope:
+`src/fndrive.asm` (NASM, FNIPX lineage) — transient front end
+(LOAD / MAP / UNMAP / STATUS / UNLOAD / RECONNECT), resident INT 2Fh
+AH=11h redirector implementing the signed contract §5 routing table
+against the pinned build-2046 kernel conventions proven by
+`docs/prerequisite-checks.md` (live registers on entry, filename at
+SDA+9Eh, DTA far pointer at SDA+0Ch, SFT in ES:DI with size +11h /
+position +15h / flags +05h, CDS stride 88 with flags at +43h
+published as C000h), FNSTACK D7 session engine with the contract §2
+timeout discipline, and Unicorn emulator tests in the FNIPX pattern
+whose mock FNSTACK bridges to the real `server/drive_server.py` over
+a localhost socket. The QEMU guest stage (booted kernel, real CDS
+publication, SDA find-data offset confirmation) remains a separate
+stage requiring the owner's go.
+
+### Slice 1b result (2026-12-17)
+
+**Built and emulator-verified.** `src/fndrive.asm` (~4,100 lines,
+pure NASM, FNIPX lineage) assembles via `build.py` to FNDRIVE.COM
+(14,161 bytes; resident image 9,569 bytes — inside the SPEC §5.2
+12 KB budget). SHA-256 of the verified build:
+`222dfd9a17468fe1fcacd2cc3070ce595e5cbce16e152eecc6d1efad720bca86`.
+
+Tests: `tests/test_fndrive.py` (Unicorn; the mock FNSTACK bridges
+TCP to the real slice-1a server on a localhost socket) — **9/9
+pass**, and the full repo suite is green with them: **26/26 server
+tests, 6/6 wire fixtures**. Covered: LOAD goes resident within
+budget and publishes CDS N:/P: (flags C000h, paths "N:\"/"P:\")
+with ATTACH in the server audit log; open/read/seek/close through
+INT 2Fh against the live server (SFT size/flags/position, short
+EOF read, end-relative seek, close drops the SFT refcount);
+create/write/read-back/delete; DFREE in both 110Ch and 11A3h forms
+(AH kept clear on 110Ch); find first/next incl. the locally served
+volume label; a read-only workspace refusing create with 13h; a
+killed transport failing reads with 15h and the session staying
+failed; MAP succeeding from a second invocation after the server
+comes up; and the stock FerricNet banner refused with no credential
+sent.
+
+Bugs found by the harness and fixed in this slice (each cost a
+real failure first): the entry stub pushed DS/ES before PUSHA while
+the FR_* frame offsets assumed the reverse order (private calls
+read the wrong frame slots); the saved frame is now captured into a
+resident copy at entry and written back at exit, because the
+caller's SS is usually a foreign segment and [SS:BX] addressing
+from the private stack read the wrong memory; `tcp_recv_exact`
+computed its chunk size in DX before calling `budget_remaining`,
+which clobbers DX; the front end stored the SDA pointer with
+DS-relative stores immediately after INT 21h 5D06h returned the
+SDA segment in DS (the pointer landed inside the SDA — CS overrides
+added); `fill_sft` stored the flags word after loading the metadata
+words into AX, publishing the FAT date's low byte as the drive
+index; `io_total` was a word but is added into a 32-bit offset,
+pulling `io_chunk` into the high half (now a dword); `w_seek`
+loaded the reply position into EAX before calling `sft_ptr`, which
+reloads AX with the SFT segment; the SFT verbs passed their handle
+record to `xact_simple`, which reads the frame mapping byte from a
+map record — they now go through `xact_handle`; `w_close`/`w_flush`
+never set the DCLOSE body length (CX), so the frame copy loop ran
+away with a stale count; the CFG parser's letter store computed its
+entry index in AX, destroying the letter in AL; the front end's
+verb dispatch consumed SI, and MAP/UNMAP now resume the command
+tail from a saved pointer, with MAP additionally preserving the
+tail across its alias copy; `pv_map` fetched FR_SI after loading
+the caller's DS, reading the frame from the caller's segment.
+
+Still guest-stage items (unchanged): SDA+11Eh rename-target offset
+and SDA+2AAh find-attribute offset rest on MS-DOS convention and
+are flagged in the source header; FreeDOS country-table
+compatibility of the OEM filename handling; real-kernel CDS
+publication and INT 24h retry behaviour. Next stage is the QEMU
+guest integration, which needs the owner's go.
+
 ## Historical preparatory survey — FerricNet server source (2026-12-16)
 
 Surveyed firsthand by reading text only: `kevsthabest/dynabook-agentd`

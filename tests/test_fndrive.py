@@ -1,0 +1,617 @@
+#!/usr/bin/env python3
+"""Unicorn-based tests for FNDRIVE.COM (Phase 1 slice 1b).
+
+The harness loads FNDRIVE.COM as a DOS .COM and mocks the services
+around it:
+
+- INT 21h: console output, DOS version / code page, the SDA and
+  List-of-Lists pointers, interrupt vector get/set, TSR and exit,
+  and just enough file I/O to serve FNDRIVE.CFG and the key file
+  from fixtures.
+- INT 2Fh AH=D7h: a mock FNSTACK (query, capabilities, register,
+  TCP connect/send/receive/close) whose stream is a real localhost
+  socket to the project's own server/drive_server.py, so the
+  emulated redirector is tested against the real server code, not
+  a reimplementation.
+- INT 2Fh AH=11h: dispatched through the emulated IVT, exactly as
+  DOS would — after LOAD that is the resident FNDRIVE handler.
+
+Redirector calls are issued by a two-instruction stub (INT 2Fh;
+INT 0FEh) in a "game" segment, with the SDA / SFT / CDS / DTA
+fixtures laid out per the build 2046 conventions proven in
+docs/prerequisite-checks.md.
+
+Run:  .venv/bin/python -m pytest tests/test_fndrive.py -q
+"""
+import importlib.util
+import socket
+import struct
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import pytest
+
+unicorn = pytest.importorskip("unicorn")
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INTR
+from unicorn.x86_const import (
+    UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CX, UC_X86_REG_DX,
+    UC_X86_REG_SI, UC_X86_REG_DI, UC_X86_REG_BP, UC_X86_REG_SP,
+    UC_X86_REG_IP, UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_ES,
+    UC_X86_REG_SS, UC_X86_REG_EFLAGS,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+COM = ROOT / "FNDRIVE.COM"
+
+TSR_SEG = 0x1000
+PROG2_SEG = 0x7000
+GAME_SEG = 0x6000
+SDA_SEG = 0x2000
+DTA_SEG = 0x3000
+SFT_SEG = 0x4000
+CDS_SEG = 0x5000
+LOL_SEG = 0x0800
+IRET_SEG = 0x0900           # a lone IRET lives here (chain target)
+
+KEY = "AB" * 16             # 32 hex chars, a throwaway fixture key
+
+REGS = {n: getattr(sys.modules["unicorn.x86_const"],
+                   "UC_X86_REG_" + n)
+        for n in "AX BX CX DX SI DI BP SP IP CS DS ES SS EFLAGS".split()}
+
+
+def lin(seg, off):
+    return (seg << 4) + off
+
+
+def load_server_module():
+    spec = importlib.util.spec_from_file_location(
+        "drive_server", ROOT / "server" / "drive_server.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Dos:
+    """One emulated machine: memory, fixtures, mocks, and the hooks."""
+
+    def __init__(self, server_port, files):
+        self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
+        self.uc.mem_map(0, 1024 * 1024)
+        self.files = files              # name -> bytes (INT 21h reads)
+        self.handles = {}               # handle -> [bytes, pos]
+        self.next_handle = 0x81
+        self.output = bytearray()
+        self.tsr_paragraphs = None
+        self.exit_code = None
+        self.server_port = server_port
+        self.sock = None
+        self.fn_token = 0x4242          # deliberately not the ID 2
+        self._setup_memory()
+        self.uc.hook_add(UC_HOOK_INTR, self._interrupt)
+
+    # -- fixture memory ------------------------------------------------
+    def _setup_memory(self):
+        uc = self.uc
+        uc.mem_write(lin(IRET_SEG, 0), b"\xcf")          # IRET
+        # IVT: INT 2Fh -> the lone IRET until LOAD replaces it
+        uc.mem_write(0x2F * 4, struct.pack("<HH", 0, IRET_SEG))
+        # List of Lists: CDS array pointer at +16h, LASTDRIVE at +21h
+        uc.mem_write(lin(LOL_SEG, 0x16), struct.pack("<HH", 0, CDS_SEG))
+        uc.mem_write(lin(LOL_SEG, 0x21), bytes([26]))
+        # SDA: DTA pointer at +0Ch, current PSP at +10h, SFT at +27Eh
+        uc.mem_write(lin(SDA_SEG, 0x0C), struct.pack("<HH", 0, DTA_SEG))
+        uc.mem_write(lin(SDA_SEG, 0x10), struct.pack("<H", TSR_SEG))
+        uc.mem_write(lin(SDA_SEG, 0x27E),
+                     struct.pack("<HH", 0, SFT_SEG))
+
+    def load_program(self, seg, cmdline):
+        image = COM.read_bytes()
+        base = lin(seg, 0)
+        uc = self.uc
+        uc.mem_write(base + 0x100, image)
+        uc.mem_write(base + 0x00, b"\xcd\x20")           # INT 20h
+        uc.mem_write(base + 0x2C, struct.pack("<H", seg))  # env seg
+        tail = cmdline.encode("ascii") + b"\r"
+        uc.mem_write(base + 0x80, bytes([len(tail) - 1]) + tail)
+
+    # -- register helpers ----------------------------------------------
+    def get(self, name):
+        return self.uc.reg_read(REGS[name])
+
+    def put(self, name, value):
+        self.uc.reg_write(REGS[name], value & 0xFFFF)
+
+    def set_cf(self, on):
+        flags = self.get("EFLAGS")
+        self.put("EFLAGS", (flags | 1) if on else (flags & ~1))
+
+    # -- running ---------------------------------------------------------
+    def run_program(self, seg, cmdline, count=4_000_000):
+        self.load_program(seg, cmdline)
+        self.tsr_paragraphs = None
+        self.exit_code = None
+        for name in ("CS", "DS", "ES", "SS"):
+            self.put(name, seg)
+        self.put("IP", 0x100)
+        self.put("SP", 0xFFFE)
+        self.uc.emu_start(lin(seg, 0x100), 0, count=count)
+        return self
+
+    def kill_transport(self):
+        """Sever the mock FNSTACK stream, as a dead server would."""
+        if self.sock is not None:
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.sock.close()
+            self.sock = None
+
+    def call_redirector(self, ax, es=None, di=None, cx=None, dx=None,
+                        count=4_000_000):
+        """Run the game stub: INT 2Fh with the given registers."""
+        uc = self.uc
+        uc.mem_write(lin(GAME_SEG, 0), b"\xcd\x2f\xcd\xfe")
+        for name in ("CS", "DS", "SS"):
+            self.put(name, GAME_SEG)
+        self.put("IP", 0)
+        self.put("SP", 0x8000)
+        self.put("AX", ax)
+        if es is not None:
+            self.put("ES", es)
+        if di is not None:
+            self.put("DI", di)
+        if cx is not None:
+            self.put("CX", cx)
+        if dx is not None:
+            self.put("DX", dx)
+        uc.emu_start(lin(GAME_SEG, 0), 0, count=count)
+        return self
+
+    # -- interrupt dispatch ----------------------------------------------
+    def _interrupt(self, uc, intno, _):
+        if intno == 0xFE:
+            uc.emu_stop()
+            return
+        if intno == 0x21:
+            self._int21()
+            return
+        if intno == 0x2F:
+            ah = (self.get("AX") >> 8) & 0xFF
+            if ah == 0xD7:
+                self._fnstack()
+                return
+            if ah == 0x11:
+                self._dispatch_via_ivt(0x2F)
+                return
+            raise AssertionError(f"unmocked INT 2Fh AH={ah:02X}")
+        raise AssertionError(f"unmocked interrupt {intno:02X}")
+
+    def _dispatch_via_ivt(self, intno):
+        """Simulate a real INT: push FLAGS/CS/return IP and jump to
+        the handler the IVT names. The handler's IRET lands back on
+        the instruction after the INT."""
+        uc = self.uc
+        off, seg = struct.unpack("<HH", bytes(uc.mem_read(intno * 4, 4)))
+        # Unicorn's interrupt hook fires with IP already past the
+        # INT instruction, so the return address is IP itself.
+        ret_ip = self.get("IP")
+        sp = (self.get("SP") - 6) & 0xFFFF
+        ss = self.get("SS")
+        uc.mem_write(lin(ss, sp), struct.pack(
+            "<HHH", ret_ip, self.get("CS"), self.get("EFLAGS")))
+        self.put("SP", sp)
+        self.put("CS", seg)
+        self.put("IP", off)
+
+    # -- INT 21h mock ------------------------------------------------------
+    def _int21(self):
+        uc = self.uc
+        ax = self.get("AX")
+        ah = (ax >> 8) & 0xFF
+        if ah == 0x02:                              # write character
+            self.output.append(self.get("DX") & 0xFF)
+            return
+        if ah == 0x09:                              # write $ string
+            addr = lin(self.get("DS"), self.get("DX"))
+            data = bytes(uc.mem_read(addr, 256))
+            self.output += data.split(b"$")[0]
+            return
+        if ah == 0x30:                              # DOS version 7.0
+            self.put("AX", 0x0007)
+            self.put("BX", 0)
+            return
+        if ax == 0x6601:                            # global code page
+            self.put("BX", 437)
+            self.put("DX", 437)
+            self.set_cf(False)
+            return
+        if ax == 0x5D06:                            # SDA pointer
+            self.put("DS", SDA_SEG)
+            self.put("SI", 0)
+            return
+        if ah == 0x52:                              # List of Lists
+            self.put("ES", LOL_SEG)
+            self.put("BX", 0)
+            return
+        if ah == 0x35:                              # get vector 2Fh
+            off, seg = struct.unpack(
+                "<HH", bytes(uc.mem_read(0x2F * 4, 4)))
+            self.put("ES", seg)
+            self.put("BX", off)
+            return
+        if ah == 0x25:                              # set vector 2Fh
+            uc.mem_write(0x2F * 4, struct.pack(
+                "<HH", self.get("DX"), self.get("DS")))
+            return
+        if ah == 0x31:                              # go resident
+            self.tsr_paragraphs = self.get("DX")
+            uc.emu_stop()
+            return
+        if ah == 0x4C:                              # exit
+            self.exit_code = ax & 0xFF
+            uc.emu_stop()
+            return
+        if ah == 0x3D:                              # open file
+            addr = lin(self.get("DS"), self.get("DX"))
+            raw = bytes(uc.mem_read(addr, 64))
+            name = raw.split(b"\0")[0].decode("ascii")
+            if name not in self.files:
+                self.put("AX", 2)
+                self.set_cf(True)
+                return
+            handle = self.next_handle
+            self.next_handle += 1
+            self.handles[handle] = [self.files[name], 0]
+            self.put("AX", handle)
+            self.set_cf(False)
+            return
+        if ah == 0x3F:                              # read file
+            entry = self.handles[self.get("BX")]
+            data, pos = entry
+            want = self.get("CX")
+            chunk = data[pos:pos + want]
+            addr = lin(self.get("DS"), self.get("DX"))
+            uc.mem_write(addr, chunk)
+            entry[1] = pos + len(chunk)
+            self.put("AX", len(chunk))
+            self.set_cf(False)
+            return
+        if ah == 0x3E:                              # close file
+            self.handles.pop(self.get("BX"), None)
+            self.set_cf(False)
+            return
+        if ah == 0x19:                              # current drive C:
+            self.put("AX", (ax & 0xFF00) | 2)
+            return
+        raise AssertionError(f"unmocked INT 21h AX={ax:04X}")
+
+    # -- FNSTACK mock ------------------------------------------------------
+    def _req(self):
+        addr = lin(self.get("DS"), self.get("SI"))
+        return addr, struct.unpack("<HHHH4BHHHHHH",
+                                   bytes(self.uc.mem_read(addr, 24)))
+
+    def _fnstack(self):
+        uc = self.uc
+        al = self.get("AX") & 0xFF
+        if al == 0x00:                              # query
+            self.put("AX", 0xD7FF)
+            self.put("BX", 0x4E46)
+            self.put("CX", 0x5453)
+            self.put("DX", 0x0100)
+            return
+        if al == 0x01:                              # capabilities
+            self.put("AX", 0)
+            self.put("BX", 0x000F)
+            return
+        if al == 0x02:                              # register
+            self.put("AX", 0)
+            self.put("BX", self.fn_token)
+            return
+        if al == 0x03:                              # unregister
+            self.put("AX", 0)
+            return
+        if al in (0x21, 0x22) and self.sock is None:
+            self.put("AX", 0xFF09)                  # peer closed
+            return
+        addr, req = self._req()
+        (_size, _timeout, _lport, pport, ip1, ip2, ip3, ip4,
+         data_off, data_seg, capacity, _actual, _cb_off, _cb_seg) = req
+        if al == 0x20:                              # TCP connect
+            try:
+                self.sock = socket.create_connection(
+                    (f"{ip1}.{ip2}.{ip3}.{ip4}", pport), timeout=2)
+                self.sock.settimeout(0.3)
+            except OSError:
+                self.put("AX", 0xFF0A)              # link failure
+                return
+            self.put("AX", 0)
+            self.put("CX", 7)                       # stream handle
+            return
+        if al == 0x21:                              # TCP send
+            assert capacity <= 256, "FNSTACK send cap is 256 bytes"
+            data = bytes(uc.mem_read(lin(data_seg, data_off), capacity))
+            try:
+                self.sock.sendall(data)
+            except OSError:
+                self.put("AX", 0xFF0A)              # link failure
+                return
+            uc.mem_write(addr + 18, struct.pack("<H", len(data)))
+            self.put("AX", 0)
+            return
+        if al == 0x22:                              # TCP receive
+            try:
+                data = self.sock.recv(capacity)
+            except socket.timeout:
+                self.put("AX", 0xFF06)              # would block
+                return
+            except OSError:
+                self.put("AX", 0xFF09)              # peer closed
+                return
+            if not data:
+                self.put("AX", 0xFF09)              # peer closed
+                return
+            uc.mem_write(lin(data_seg, data_off), data)
+            uc.mem_write(addr + 18, struct.pack("<H", len(data)))
+            self.put("AX", 0)
+            return
+        if al == 0x23:                              # TCP close
+            if self.sock is not None:
+                self.sock.close()
+                self.sock = None
+            self.put("AX", 0)
+            return
+        raise AssertionError(f"unmocked FNSTACK function {al:02X}")
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def workspace(tmp_path_factory):
+    base = tmp_path_factory.mktemp("fndrive-ws")
+    games = base / "games"
+    games.mkdir()
+    (games / "HELLO.TXT").write_bytes(b"Hello, FerricNet!\n")
+    (games / "SUB").mkdir()
+    (games / "SUB" / "INNER.TXT").write_bytes(b"inner\n")
+    freedos = base / "freedos"
+    freedos.mkdir()
+    (freedos / "KERNEL.TXT").write_bytes(b"kernel\n")
+    key_file = base / "drive.key"
+    key_file.write_text(KEY + "\n", encoding="ascii")
+    audit = base / "audit.log"
+    return {"base": base, "games": games, "freedos": freedos,
+            "key_file": key_file, "audit": audit}
+
+
+def start_server(workspace, port=0):
+    module = load_server_module()
+    config = {
+        "listen": "127.0.0.1",
+        "port": port,
+        "allow": ["127.0.0.1"],
+        "profiles": {"publisher": str(workspace["key_file"])},
+        "workspaces": {
+            "GAMES": {"path": str(workspace["games"]), "mode": "write",
+                      "grants": ["publisher"]},
+            "FREEDOS": {"path": str(workspace["freedos"]), "mode": "read",
+                        "grants": ["publisher"]},
+        },
+        "audit_log": str(workspace["audit"]),
+    }
+    return module.DriveServer(config).start()
+
+
+def cfg_files(port):
+    cfg = (f"SERVER 127.0.0.1\r\nPORT {port}\r\nKEYFILE KEY.TXT\r\n"
+           f"MAP GAMES N\r\nMAP FREEDOS P\r\n").encode("ascii")
+    return {"FNDRIVE.CFG": cfg, "KEY.TXT": (KEY + "\r\n").encode("ascii")}
+
+
+def cds_entry(dos, letter_index):
+    addr = lin(CDS_SEG, letter_index * 88)
+    return bytes(dos.uc.mem_read(addr, 88))
+
+
+def set_sda_name(dos, name, slot=0x9E):
+    dos.uc.mem_write(lin(SDA_SEG, slot), name.encode("ascii") + b"\0")
+
+
+def reset_sft(dos, mode=0):
+    dos.uc.mem_write(lin(SFT_SEG, 0), bytes(0x3B))
+    dos.uc.mem_write(lin(SFT_SEG, 0), struct.pack("<H", 1))   # refcount
+    dos.uc.mem_write(lin(SFT_SEG, 2), struct.pack("<H", mode))
+
+
+@pytest.fixture()
+def booted(workspace):
+    server = start_server(workspace)
+    dos = Dos(server.port, cfg_files(server.port))
+    dos.run_program(TSR_SEG, " LOAD")
+    yield dos, server, workspace
+    server.stop()
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+def test_load_maps_letters_within_budget(booted):
+    dos, server, workspace = booted
+    assert dos.tsr_paragraphs is not None, "LOAD did not go resident"
+    resident_bytes = dos.tsr_paragraphs * 16
+    assert resident_bytes <= 12 * 1024, resident_bytes
+    for letter in (13, 15):                     # N: and P:
+        entry = cds_entry(dos, letter)
+        assert entry[0:3] == bytes([ord("A") + letter, ord(":"), ord("\\")])
+        flags = struct.unpack_from("<H", entry, 0x43)[0]
+        assert flags == 0xC000, hex(flags)
+    audit = workspace["audit"].read_text("ascii")
+    assert "alias=GAMES" in audit and "alias=FREEDOS" in audit
+
+
+def test_open_read_seek_close(booted):
+    dos, server, workspace = booted
+    set_sda_name(dos, "N:\\HELLO.TXT")
+    reset_sft(dos, mode=0)
+    dos.call_redirector(0x1116, es=SFT_SEG, di=0)
+    assert dos.get("EFLAGS") & 1 == 0, "open failed"
+    size = struct.unpack_from("<I", bytes(dos.uc.mem_read(lin(SFT_SEG, 0x11), 4)))[0]
+    assert size == len(b"Hello, FerricNet!\n")
+    flags = struct.unpack_from("<H", bytes(dos.uc.mem_read(lin(SFT_SEG, 5), 2)))[0]
+    assert flags == 0x8000 | 13
+    # read all
+    dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=100)
+    assert dos.get("EFLAGS") & 1 == 0
+    assert dos.get("CX") == 18
+    data = bytes(dos.uc.mem_read(lin(DTA_SEG, 0), 18))
+    assert data == b"Hello, FerricNet!\n"
+    pos = struct.unpack_from("<I", bytes(dos.uc.mem_read(lin(SFT_SEG, 0x15), 4)))[0]
+    assert pos == 18
+    # EOF read
+    dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=100)
+    assert dos.get("CX") == 0
+    # seek back to start (displacement -18 from end, in CX:DX)
+    dos.call_redirector(0x1121, es=SFT_SEG, di=0, cx=0xFFFF, dx=(-18) & 0xFFFF)
+    assert dos.get("EFLAGS") & 1 == 0
+    assert (dos.get("DX") << 16 | dos.get("AX")) == 0
+    # close: refcount drops to zero
+    dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+    refcount = struct.unpack_from("<H", bytes(dos.uc.mem_read(lin(SFT_SEG, 0), 2)))[0]
+    assert refcount == 0
+
+
+def test_create_write_readback_delete(booted):
+    dos, server, workspace = booted
+    set_sda_name(dos, "N:\\NEW.TXT")
+    reset_sft(dos, mode=2)
+    dos.call_redirector(0x1117, es=SFT_SEG, di=0, cx=0)
+    assert dos.get("EFLAGS") & 1 == 0, "create failed"
+    dos.uc.mem_write(lin(DTA_SEG, 0), b"abc")
+    dos.call_redirector(0x1109, es=SFT_SEG, di=0, cx=3)
+    assert dos.get("EFLAGS") & 1 == 0
+    assert dos.get("CX") == 3
+    dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+    assert (workspace["games"] / "NEW.TXT").read_bytes() == b"abc"
+    # delete it through the redirector
+    dos.call_redirector(0x1113)
+    assert dos.get("EFLAGS") & 1 == 0
+    assert not (workspace["games"] / "NEW.TXT").exists()
+
+
+def test_dfree_both_forms(booted):
+    dos, server, workspace = booted
+    dos.call_redirector(0x110C, es=CDS_SEG, di=13 * 88)
+    assert dos.get("EFLAGS") & 1 == 0
+    assert dos.get("AX") == 8                   # sectors/cluster, AH=0
+    assert dos.get("CX") == 512                 # bytes/sector
+    total, free = dos.get("BX"), dos.get("DX")
+    assert 0 < free <= total
+    dos.call_redirector(0x11A3, es=CDS_SEG, di=13 * 88)
+    assert dos.get("SI") == 512
+    assert (dos.get("AX") << 16 | dos.get("BX")) == total * 8
+    assert (dos.get("CX") << 16 | dos.get("DX")) == free * 8
+
+
+def test_find_first_next_and_label(booted):
+    dos, server, workspace = booted
+    dos.uc.mem_write(lin(SDA_SEG, 0x2AA), bytes([0x16]))
+    set_sda_name(dos, "N:\\*.TXT")
+    dos.call_redirector(0x111B)
+    assert dos.get("EFLAGS") & 1 == 0, "find first failed"
+    name1 = bytes(dos.uc.mem_read(lin(DTA_SEG, 30), 13)).split(b"\0")[0]
+    assert name1 == b"HELLO.TXT"
+    dos.call_redirector(0x111C)
+    assert dos.get("EFLAGS") & 1 == 1, "second find should exhaust"
+    assert dos.get("AX") == 0x12
+    # volume label comes from ATTACH, served locally
+    dos.uc.mem_write(lin(SDA_SEG, 0x2AA), bytes([0x08]))
+    set_sda_name(dos, "N:\\*.*")
+    dos.call_redirector(0x111B)
+    assert dos.get("EFLAGS") & 1 == 0
+    label = bytes(dos.uc.mem_read(lin(DTA_SEG, 30), 13)).split(b"\0")[0]
+    assert label == b"GAMES"
+    attr = bytes(dos.uc.mem_read(lin(DTA_SEG, 21), 1))[0]
+    assert attr == 0x08
+
+
+def test_readonly_letter_refuses_create(booted):
+    dos, server, workspace = booted
+    set_sda_name(dos, "P:\\NOPE.TXT")
+    reset_sft(dos, mode=2)
+    dos.call_redirector(0x1117, es=SFT_SEG, di=0, cx=0)
+    assert dos.get("EFLAGS") & 1 == 1
+    assert dos.get("AX") == 0x13                # write-protected
+
+
+def test_session_failure_maps_to_15h(booted):
+    dos, server, workspace = booted
+    set_sda_name(dos, "N:\\HELLO.TXT")
+    reset_sft(dos, mode=0)
+    dos.call_redirector(0x1116, es=SFT_SEG, di=0)
+    assert dos.get("EFLAGS") & 1 == 0
+    dos.kill_transport()                        # the transport dies
+    dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=10)
+    assert dos.get("EFLAGS") & 1 == 1
+    assert dos.get("AX") == 0x15                # drive not ready
+
+
+def test_map_after_server_starts(workspace):
+    # Reserve a port, then close it: nothing listens during LOAD.
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    dos = Dos(port, cfg_files(port))
+    dos.run_program(TSR_SEG, " LOAD")
+    assert dos.tsr_paragraphs is not None
+    entry = cds_entry(dos, 13)
+    assert struct.unpack_from("<H", entry, 0x43)[0] == 0   # unpublished
+    server = start_server(workspace, port=port)
+    try:
+        dos.run_program(PROG2_SEG, " MAP GAMES N")
+        assert dos.exit_code == 0, dos.output
+        entry = cds_entry(dos, 13)
+        assert struct.unpack_from("<H", entry, 0x43)[0] == 0xC000
+    finally:
+        server.stop()
+
+
+def test_stock_banner_is_refused(workspace):
+    received = []
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+
+    def fake_server():
+        conn, _ = listener.accept()
+        conn.sendall(b"220 FERRICNET 1\r\n")    # stock transfer banner
+        conn.settimeout(1.5)
+        try:
+            while True:
+                data = conn.recv(256)
+                if not data:
+                    break
+                received.append(data)
+        except socket.timeout:
+            pass
+        conn.close()
+        listener.close()
+
+    thread = threading.Thread(target=fake_server, daemon=True)
+    thread.start()
+    dos = Dos(port, cfg_files(port))
+    dos.run_program(TSR_SEG, " LOAD")
+    thread.join(timeout=3)
+    assert dos.tsr_paragraphs is not None
+    entry = cds_entry(dos, 13)
+    assert struct.unpack_from("<H", entry, 0x43)[0] == 0
+    assert received == [], "no credential may follow a refused banner"
