@@ -313,6 +313,23 @@ compatibility of the OEM filename handling; real-kernel CDS
 publication and INT 24h retry behaviour. Next stage is the QEMU
 guest integration, which needs the owner's go.
 
+## 2026-12-17 — FNDRIVE seat — find-mask correction incorporated
+
+Fast-forwarded `agent/fndrive/phase1-file-drive` from 90f8eef to
+4a26786 (Codex `agent/codex/find-mask`) after firsthand review: the
+only assembly change is SDA_FINDATTR 2AAh → 24Dh plus header
+comments; the fixture now poisons the old offset with the opposite
+search class so the test discriminates; `tests/check_sda.py` pins
+the three SDA offsets against the build 2046 KERNEL.SYS hash.
+
+Rebuilt and re-verified in this seat (Codex had no local NASM):
+FNDRIVE.COM 14,161 bytes, SHA-256
+244cd3f159ab70aab8e5c97f9ad9a5ba072154a340c61a9d052559cc88de060a
+(size unchanged — a constant swap; the 90f8eef hash is superseded).
+Full suite green on the merged tip: 35/35 pytest (9 redirector +
+26 server) and 6/6 wire fixtures. The guest-stage item list in the
+Codex section above is unchanged; QEMU still needs the owner's go.
+
 ## Historical preparatory survey — FerricNet server source (2026-12-16)
 
 Surveyed firsthand by reading text only: `kevsthabest/dynabook-agentd`
