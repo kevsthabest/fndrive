@@ -1192,3 +1192,16 @@ for: FNDBENCH.COM (continue the in-progress transfer on FF07
 within the original deadline) under the same conditions.
 Still owed: DOOM from N: past R_Init, read-only and
 server-disconnect drills, copies x3 tally, Stage C.
+
+Test 2 (same session, plain COPY again): died at 19:38:57.
+Server served through offset 2,050,008 before the stream
+closed (12,614 requests / 12,614 replies for the session,
+clean); the local file stopped at 2,048,000 bytes. Client
+error FF07 op 12 again.
+
+Stage A tally on the timeout-audit standard set: 1 complete
+transfer (XCOPY) against 2 FF07 deaths (COPY at 1.69 MB and
+2.05 MB served). FF07 under sustained load is not eliminated
+by the FNSTACK wait fix, and the standard client's teardown
+makes each one fatal. Stage B's precondition is met three
+times over; the FNDBENCH comparison is the next run.
