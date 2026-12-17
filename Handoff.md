@@ -64,6 +64,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | released |
 | 2026-12-17 | Codex | CP437 and CP850 names | agent/codex/oem-names | released |
 | 2026-12-17 | Codex | Host file I/O and D7 boundary tests | agent/codex/file-io | released |
+| 2026-12-17 | Luna (FNDRIVE seat) | Coordinated timeout-audit staging to DynaBook via AGENTD | agent/codex/timeout-audit | released |
 
 ## 2026-12-17 — Codex — slice 1a interoperability correction
 
@@ -1103,3 +1104,34 @@ qualification. No inference of the actual cause of the DOOM crash.
 
 - FNDRIVE.COM 15849 B SHA256 8365ea1a1370a6905beeb7a77fed81c6dbe5e5be435719fa2dda58834639014c
 - FNDBENCH.COM 15859 B SHA256 d9d23ad0c190d419b1a3e99162cf023b24f088eea19596fa0cdc314b1458b0f9
+
+## 2026-12-17 - Luna (FNDRIVE seat) - timeout-audit builds staged, server and relay prepared
+
+At the owner's direction, the coordinated timeout-audit set was
+built, verified and staged. Pins: fnstack b80dea3, fndrive
+cf66782, fnipx ce72868 (agent/codex/timeout-audit). FNDRIVE.COM
+and FNDBENCH.COM were rebuilt locally with NASM 2.16.03 (the
+sandbox's 2.16.01 produced identical sizes but different bytes;
+2.16.03 reproduces the recorded hashes exactly).
+
+On the DynaBook via AGENTD, read back and hash-verified:
+C:\FNDRIVE\FNDRIVE.COM 15,849 B SHA256 8365ea1a1370a6905beeb7a77fed81c6dbe5e5be435719fa2dda58834639014c (standard);
+C:\FNDRIVE\FNDBENCH.COM 15,859 B SHA256 d9d23ad0c190d419b1a3e99162cf023b24f088eea19596fa0cdc314b1458b0f9 (experimental BENCH_CONTINUE_TIMEOUT variant, kept separate; production contract unchanged).
+The previous build (e9aba885...) is preserved as FNDRIVE.BK3;
+FNDRIVE.BAK (74860e6d) and FNDRIVE.BK2 (5c2c81b1) remain.
+FNDRIVE.CFG and KEY.TXT untouched. FNSTACK and FNIPX binaries
+are staged in C:\FNTEST (see those repos' Handoffs).
+
+LAZYDOG bench services: the drive server was restarted on the
+cf66782 drive_server.py (SHA256 bf64d80dd5eb5bd16ac0bd2137837235771c18d4d6c796783144ef39950d2895),
+pid 50688, listening on :18023, error log empty, audit and
+log_ops enabled in the hardware config. DOSBox IPXNET
+STARTSERVER is running (UDP 213, pid 23572); a Private-profile,
+LocalSubnet-scoped inbound allow rule "FNIPX DOSBox UDP 213"
+was added so the multiplayer test cannot be firewall-blocked.
+
+Staging only - no reboot, no test executed. Hardware Stages
+A (FNUPPER + standard FNDRIVE, WAD copies x3, DOOM from N:,
+drills), B (FNDBENCH comparison, only if Stage A still hits
+FF07) and C (FNIPX registration, combined S6CHECK, multiplayer,
+exit/relaunch cleanup) wait for the owner's explicit go.
