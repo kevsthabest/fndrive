@@ -55,7 +55,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-17 | FNDRIVE seat | Phase 1 — file drive (redirector + D* drive-session server), per PLAN Phase 1 and the signed wire contract candidate 2 | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | released |
 | 2026-12-17 | Codex | CP437 and CP850 names | agent/codex/oem-names | released |
-| 2026-12-17 | Codex | Host file I/O and D7 boundary tests | agent/codex/file-io | claimed |
+| 2026-12-17 | Codex | Host file I/O and D7 boundary tests | agent/codex/file-io | released |
 
 ## 2026-12-17 — Codex — slice 1a interoperability correction
 
@@ -88,6 +88,24 @@ directory and file operations passed. Mock directory entries exercised
 case collisions on Windows. DOS country-table equivalence awaits the
 separately authorized guest stage. No guest or hardware runs.
 The FNDRIVE seat retains its Phase 1 claim.
+
+## 2026-12-17 — Codex — host I/O contract checks
+
+Branch agent/codex/file-io includes both prior corrections (u16 strings
+and OEM names). The FNDRIVE seat retains its Phase 1 claim.
+
+- DREAD on a write-only handle now returns 05h. The original socket
+  test returned file bytes. DSEEK now uses the open descriptor and
+  returns 19h for positions outside the unsigned 32-bit range.
+- Unbuffered host file operations expose short counts directly.
+  No-space errors now map to 70h, with other write faults at 1Dh.
+  Metadata refuses sizes beyond u32 and bounds the FAT year.
+- LAZYDOG verification passed 26 server tests and 6 wire fixtures.
+  A 502-byte write (528-byte frame) and read passed with client socket
+  calls capped at 256 bytes. EOF, short reads, zero-count truncation
+  and extension, flush, seek and close passed. Short writes, no-space
+  errors and seek bounds used test doubles. This is a host transport
+  check only. No D7 guest or hardware execution.
 
 ## Owner ruling — wire contract signed, Phase 1 GO (2026-12-17)
 

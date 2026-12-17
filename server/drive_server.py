@@ -29,6 +29,7 @@ Standard library only, so the same file runs on the owner's Windows
 host and on Linux.
 """
 
+import errno
 import json
 import os
 import re
@@ -120,6 +121,13 @@ class DriveError(Exception):
         self.status = status
 
 
+def storage_error(exc, fallback):
+    # Win32 reports both ERROR_HANDLE_DISK_FULL and ERROR_DISK_FULL.
+    if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in (39, 112):
+        return DriveError(ERR_DISK_FULL)
+    return DriveError(fallback)
+
+
 class FramingError(Exception):
     """A framing violation; the contract closes the connection on these."""
 
@@ -185,7 +193,7 @@ def fat_datetime(mtime):
     """FAT time/date words at two-second resolution, server-local time."""
     t = time.localtime(mtime)
     fat_time = (t.tm_hour << 11) | (t.tm_min << 5) | (t.tm_sec // 2)
-    year = max(1980, t.tm_year)
+    year = min(2107, max(1980, t.tm_year))
     fat_date = ((year - 1980) << 9) | (t.tm_mon << 5) | t.tm_mday
     return fat_time, fat_date
 
@@ -195,6 +203,8 @@ def metadata(path):
     st = path.stat()
     fat_time, fat_date = fat_datetime(st.st_mtime)
     size = 0 if path.is_dir() else st.st_size
+    if size > 0xffffffff:
+        raise DriveError(ERR_INVALID)
     return struct.pack("<BHHI", dos_attr(path), fat_time, fat_date, size)
 
 
@@ -567,8 +577,8 @@ class Session:
             return handler(mapping_id, body), 0
         except DriveError as err:
             return b"", err.status
-        except OSError:
-            return b"", ERR_GENERAL
+        except OSError as exc:
+            return b"", storage_error(exc, ERR_GENERAL).status
 
     # -- session verbs --
 
@@ -655,19 +665,26 @@ class Session:
             self.require_writable(mapping)
         mode = "rb" if access == 0 else "r+b"
         try:
-            handle_file = open(target, mode)
+            # Return the OS short count directly, without retaining unwritten
+            # bytes in a Python buffer for a later implicit retry.
+            handle_file = open(target, mode, buffering=0)
         except FileNotFoundError:
             raise DriveError(ERR_NOT_FOUND)
         except PermissionError:
             raise DriveError(ERR_DENIED)
         except IsADirectoryError:
             raise DriveError(ERR_DENIED)
+        try:
+            meta = metadata(target)
+        except Exception:
+            handle_file.close()
+            raise
         handle_id = self.next_handle
         self.next_handle += 1
         mapping.handles[handle_id] = {
-            "file": handle_file, "path": target, "access": access,
+            "file": handle_file, "access": access,
         }
-        return handle_id, metadata(target), taken
+        return handle_id, meta, taken
 
     def op_dopen(self, mapping_id, body):
         mapping = self.mapping(mapping_id)
@@ -695,6 +712,8 @@ class Session:
         if not 1 <= count <= MAX_CHUNK or offset + count > 0xffffffff:
             raise DriveError(ERR_INVALID)
         record = self.get_handle(mapping, handle_id)
+        if record["access"] == 1:
+            raise DriveError(ERR_DENIED)
         try:
             record["file"].seek(offset)
             return record["file"].read(count)
@@ -731,8 +750,8 @@ class Session:
             return struct.pack("<H", written)
         except DriveError:
             raise
-        except OSError:
-            raise DriveError(ERR_WRITE_FAULT)
+        except OSError as exc:
+            raise storage_error(exc, ERR_WRITE_FAULT) from exc
 
     def op_dseek(self, mapping_id, body):
         mapping = self.mapping(mapping_id)
@@ -742,9 +761,9 @@ class Session:
         record = self.get_handle(mapping, handle_id)
         # The contract's only seek is end-relative; the caller keeps
         # the SFT position, so this computes without moving anything.
-        size = record["path"].stat().st_size
+        size = os.fstat(record["file"].fileno()).st_size
         position = size + displacement
-        if position < 0:
+        if not 0 <= position <= 0xffffffff:
             raise DriveError(ERR_SEEK)
         return struct.pack("<I", position)
 

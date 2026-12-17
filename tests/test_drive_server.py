@@ -68,6 +68,7 @@ class DriveClient:
         if reply != b"200 DRIVE 1\r\n":
             raise AssertionError(f"DRIVE refused: {reply!r}")
         self.next_id = 1
+        self.window = 4096
 
     def read_line(self):
         while b"\r\n" not in self.buf:
@@ -83,7 +84,7 @@ class DriveClient:
 
     def read_exact(self, count):
         while len(self.buf) < count:
-            chunk = self.sock.recv(4096)
+            chunk = self.sock.recv(min(self.window, count-len(self.buf)))
             if not chunk:
                 raise ConnectionError("server closed the stream")
             self.buf += chunk
@@ -95,7 +96,8 @@ class DriveClient:
         self.next_id += 1
         frame = HEADER.pack(b"FD", 1, opcode, 0, mapping, 0, req_id,
                             len(body), 0) + body
-        self.sock.sendall(frame)
+        for start in range(0, len(frame), self.window):
+            self.sock.sendall(frame[start:start+self.window])
         magic, version, rop, kind, rmap, status, rid, blen, res = \
             HEADER.unpack(self.read_exact(HEADER.size))
         assert (magic, version) == (b"FD", 1), "bad reply magic/version"
@@ -259,6 +261,85 @@ class DriveServerTests(unittest.TestCase):
                 ws.resolve_for_create(["\u00e9.TXT"], drive_server.OEM[437])
             self.assertEqual(error.exception.status, 0x05)
         self.assertEqual((visible, hidden), (entries[2:], 2))
+
+    def test_windowed_io(self):
+        c = self.client()
+        c.window = 256
+        m, _, _ = c.attach("APPS")
+        path = self.dirs["APPS"] / "WINDOW.BIN"
+        self.addCleanup(path.unlink, missing_ok=True)
+        h = c.ok(OP_DCREATE, m, b"\x02\x10\x00"+p_field(path.name))[:4]
+
+        def write(offset, data):
+            body = h + struct.pack("<IH", offset, len(data)) + data
+            self.assertEqual(c.ok(OP_DWRITE,m,body),struct.pack("<H",len(data)))
+
+        def read(offset, count):
+            return c.ok(OP_DREAD,m,h+struct.pack("<IH",offset,count))
+
+        data = bytes(range(251))*2
+        write(0,data)
+        write(502,b"\xff")
+        self.assertEqual(read(0,502),data)
+        self.assertEqual(read(502,502),b"\xff")
+        self.assertEqual(read(503,1),b"")
+        self.assertEqual(c.call(OP_DREAD,m,h+struct.pack("<IH",0,503)),(2,0x57,b""))
+        write(255,b"")
+        write(258,b"")
+        self.assertEqual(read(254,4),data[254:255]+bytes(3))
+        c.ok(OP_DCLOSE,m,h+b"\x01")
+        self.assertEqual(c.ok(OP_DSEEK,m,h+struct.pack("<i",-1)),struct.pack("<I",257))
+        c.ok(OP_DCLOSE,m,h+b"\0")
+        self.assertEqual(path.read_bytes(),data[:255]+bytes(3))
+
+    def test_write_only_handle(self):
+        c = self.client()
+        m, _, _ = c.attach("APPS")
+        path = self.dirs["APPS"] / "OUT.BIN"
+        path.write_bytes(b"abc")
+        self.addCleanup(path.unlink)
+        h = c.ok(OP_DOPEN,m,b"\x01"+p_field(path.name))[:4]
+        self.addCleanup(c.close)
+        self.assertEqual(c.call(OP_DREAD,m,h+struct.pack("<IH",0,3)),(2,5,b""))
+        c.ok(OP_DWRITE,m,h+struct.pack("<IH",1,1)+b"X")
+        c.ok(OP_DCLOSE,m,h+b"\0")
+        self.assertEqual(path.read_bytes(),b"aXc")
+
+    def test_io_status_and_short_progress(self):
+        import errno
+        from unittest.mock import Mock
+        session = Mock(spec=drive_server.Session)
+        session.server = Mock()
+        session.role = "publisher"
+        stream = Mock()
+        session.get_handle.return_value = {"file":stream, "access":2}
+        request = struct.pack("<IIH",1,0,4)+b"abcd"
+        stream.write.return_value = 2
+        self.assertEqual(drive_server.Session.op_dwrite(session,1,request),b"\x02\0")
+        stream.write.assert_called_once_with(b"abcd")
+        for code, status in [(errno.ENOSPC,0x70),(errno.EIO,0x1d)]:
+            stream.write.side_effect = OSError(code,"simulated")
+            with self.assertRaises(drive_server.DriveError) as error:
+                drive_server.Session.op_dwrite(session,1,request)
+            self.assertEqual(error.exception.status,status)
+
+    def test_seek_is_handle_relative(self):
+        from unittest.mock import Mock, patch
+        session = Mock(spec=drive_server.Session)
+        stream = Mock()
+        session.get_handle.return_value = {"file":stream}
+        with patch("drive_server.os.fstat") as stat:
+            stat.return_value.st_size = 0xffffffff
+            for displacement in (1,-1):
+                req = struct.pack("<Ii",1,displacement)
+                if displacement > 0:
+                    with self.assertRaises(drive_server.DriveError) as error:
+                        drive_server.Session.op_dseek(session,1,req)
+                    self.assertEqual(error.exception.status,0x19)
+                else:
+                    self.assertEqual(drive_server.Session.op_dseek(session,1,req),
+                                     struct.pack("<I",0xfffffffe))
+            stat.assert_called_with(stream.fileno())
 
     def test_signed_attach_bytes(self):
         # Reuse the literal example so both codecs cannot drift together.
