@@ -306,7 +306,18 @@ class Workspace:
         return candidate, False
 
 
-def parse_path(body, offset=0, pattern=False):
+def counted(body, offset=0, *, final=True):
+    """Candidate 2 S fields carry a little-endian u16 byte count."""
+    if offset + 2 > len(body):
+        raise DriveError(ERR_INVALID)
+    start = offset + 2
+    end = start + struct.unpack_from("<H", body, offset)[0]
+    if end > len(body) or (final and end != len(body)):
+        raise DriveError(ERR_INVALID)
+    return body[start:end], end
+
+
+def parse_path(body, offset=0, pattern=False, *, final=True):
     """Read a P field (counted string, at most 126 bytes) from a body.
 
     Returns (components, next_offset). The empty path denotes the
@@ -316,11 +327,8 @@ def parse_path(body, offset=0, pattern=False):
     With pattern=True (DFIND only), the final component may also carry
     the wildcard characters * and ?, per the contract.
     """
-    if offset >= len(body):
-        raise DriveError(ERR_INVALID)
-    length = body[offset]
-    raw = body[offset + 1: offset + 1 + length]
-    if len(raw) != length or length > MAX_PATH:
+    raw, end = counted(body, offset, final=final)
+    if len(raw) > MAX_PATH:
         raise DriveError(ERR_INVALID)
     try:
         text = raw.decode("ascii")
@@ -329,7 +337,7 @@ def parse_path(body, offset=0, pattern=False):
     if "\x00" in text:
         raise DriveError(ERR_INVALID)
     if text == "":
-        return [], offset + 1 + length
+        return [], end
     if text.startswith("\\") or (len(text) > 1 and text[1] == ":"):
         raise DriveError(ERR_DENIED)  # absolute names are policy-blocked
     components = text.split("\\")
@@ -344,12 +352,12 @@ def parse_path(body, offset=0, pattern=False):
                 raise DriveError(ERR_DENIED)
         elif not valid_83_component(comp):
             raise DriveError(ERR_DENIED)
-    return components, offset + 1 + length
+    return components, end
 
 
 def pack_string(text):
     raw = text.encode("ascii")
-    return struct.pack("<B", len(raw)) + raw
+    return struct.pack("<H", len(raw)) + raw
 
 
 # --- Session state ---
@@ -551,12 +559,7 @@ class Session:
 
     def op_attach(self, mapping_id, body):
         self.mapping(mapping_id, for_attach=True)
-        if len(body) < 1:
-            raise DriveError(ERR_INVALID)
-        length = body[0]
-        raw = body[1:1 + length]
-        if len(raw) != length or len(body) != 1 + length:
-            raise DriveError(ERR_INVALID)
+        raw, _ = counted(body)
         try:
             alias = raw.decode("ascii").upper()
         except UnicodeDecodeError:
@@ -674,7 +677,7 @@ class Session:
         if len(body) != 10:
             raise DriveError(ERR_INVALID)
         handle_id, offset, count = struct.unpack("<IIH", body)
-        if not 1 <= count <= MAX_CHUNK:
+        if not 1 <= count <= MAX_CHUNK or offset + count > 0xffffffff:
             raise DriveError(ERR_INVALID)
         record = self.get_handle(mapping, handle_id)
         try:
@@ -689,7 +692,7 @@ class Session:
             raise DriveError(ERR_INVALID)
         handle_id, offset, count = struct.unpack("<IIH", body[:10])
         data = body[10:]
-        if count > MAX_CHUNK or len(data) != count:
+        if count > MAX_CHUNK or len(data) != count or offset + count > 0xffffffff:
             raise DriveError(ERR_INVALID)
         self.require_writable(mapping)
         record = self.get_handle(mapping, handle_id)
@@ -784,6 +787,8 @@ class Session:
             self.next_cursor += 1
             mapping.cursors[cursor_id] = {"matches": matches, "index": 0}
             mapping.cursor_order.append(cursor_id)
+        if body[:4] != bytes(4) and body[4:] != bytes(3):
+            raise DriveError(ERR_INVALID)
         state = mapping.cursors.get(cursor_id)
         if state is None:
             raise DriveError(ERR_NO_MORE)  # exhausted or evicted search
@@ -830,7 +835,7 @@ class Session:
     def op_rename(self, mapping_id, body):
         mapping = self.mapping(mapping_id)
         self.require_writable(mapping)
-        old_components, offset = parse_path(body)
+        old_components, offset = parse_path(body, final=False)
         new_components, _ = parse_path(body, offset=offset)
         if not old_components or not new_components:
             raise DriveError(ERR_DENIED)

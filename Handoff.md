@@ -53,7 +53,24 @@ before starting it; leave the result here when you stop.
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 | 2026-12-17 | FNDRIVE seat | Phase 1 — file drive (redirector + D* drive-session server), per PLAN Phase 1 and the signed wire contract candidate 2 | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
-| 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | claimed |
+| 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | released |
+
+## 2026-12-17 — Codex — slice 1a interoperability correction
+
+On agent/codex/counted-strings, the server and independent client now
+encode S and P lengths as little-endian u16 per candidate 2 §4.
+Previously both used one byte, so the independent suite missed the
+incompatibility with the literal ATTACH vector. The socket suite now
+sends that exact frame, checks the returned label and rejects invalid
+counts, trailing bytes and I/O ranges crossing the u32 limit.
+The refusal test requires 530 and accepts Windows abort/reset or EOF
+afterward. 19 socket tests and 6 offline wire tests passed on LAZYDOG.
+No guest or hardware run. The Phase 1 claim stays with the FNDRIVE seat.
+
+Before 1b integration, incorporate this branch. Extended OEM paths
+still need attention. The server accepts 437/850 in negotiation but
+its current path and name codecs use ASCII. Do not infer extended
+character support from the handshake.
 
 ## Owner ruling — wire contract signed, Phase 1 GO (2026-12-17)
 

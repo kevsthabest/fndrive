@@ -45,7 +45,7 @@ OP_DFREE = 0x1D
 
 def p_field(text):
     raw = text.encode("ascii")
-    return struct.pack("<B", len(raw)) + raw
+    return struct.pack("<H", len(raw)) + raw
 
 
 class DriveClient:
@@ -115,8 +115,9 @@ class DriveClient:
     def attach(self, alias):
         reply = self.ok(OP_ATTACH, 0, p_field(alias))
         mapping_id, writable, hidden = struct.unpack("<BBI", reply[:6])
-        label_len = reply[6]
-        label = reply[7:7 + label_len].decode("ascii")
+        label_len, = struct.unpack_from("<H", reply, 6)
+        assert len(reply) == 8 + label_len
+        label = reply[8:].decode("ascii")
         assert label == alias
         return mapping_id, writable, hidden
 
@@ -176,20 +177,26 @@ class DriveServerTests(unittest.TestCase):
         cls.tmp.cleanup()
 
     def client(self, role="publisher"):
-        return DriveClient(self.port, self.keys[role])
+        client = DriveClient(self.port, self.keys[role])
+        self.addCleanup(client.close)
+        return client
 
     # -- session transition --
 
     def test_wrong_key_refused_and_no_second_attempt(self):
         sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.addCleanup(sock.close)
         f = sock.makefile("rb")
+        self.addCleanup(f.close)
         self.assertEqual(f.readline(), b"220 FERRICNET DRIVE 1\r\n")
         sock.sendall(b"AUTH test " + b"0" * 32 + b"\r\n")
         self.assertTrue(f.readline().startswith(b"530"))
-        # The stream must be closed: a second AUTH attempt gets nothing.
-        sock.sendall(b"AUTH test " + self.keys["reader"].encode() + b"\r\n")
-        self.assertEqual(f.readline(), b"")
-        sock.close()
+        # Windows may signal closure by abort/reset instead of EOF.
+        try:
+            sock.sendall(b"AUTH test " + self.keys["reader"].encode() + b"\r\n")
+            self.assertEqual(f.readline(), b"")
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass
 
     def test_stock_banner_would_be_rejected_by_client_shape(self):
         # The client refuses anything but the drive banner; simulate a
@@ -203,6 +210,27 @@ class DriveServerTests(unittest.TestCase):
         c.close()
 
     # -- attach / health --
+
+    def test_signed_attach_bytes(self):
+        # Reuse the literal example so both codecs cannot drift together.
+        import runpy
+        vector = runpy.run_path(str(Path(__file__).with_name("wire_review.py")))["ATTACH"]
+        c = self.client("reader")
+        c.sock.sendall(vector)
+        header = HEADER.unpack(c.read_exact(16))
+        self.assertEqual(header[:7], (b"FD", 1, OP_ATTACH, 1, 0, 0, 1))
+        self.assertEqual(c.read_exact(header[7])[6:], b"\x05\x00GAMES")
+
+    def test_counted_fields(self):
+        c = self.client("reader")
+        for invalid in (b"\x05GAMES", b"\x05", b"\x05\x01GAMES", b"\x05\x00GAMES!"):
+            self.assertEqual(c.call(OP_ATTACH, 0, invalid), (2, 0x57, b""))
+        games, _, _ = c.attach("GAMES")
+        for invalid in (b"\x00", b"\x01\x01A", p_field("README.TXT")+b"!"):
+            self.assertEqual(c.call(OP_DSTAT, games, invalid), (2, 0x57, b""))
+        for op, data in [(OP_DREAD,b""), (OP_DWRITE,b"x")]:
+            body = struct.pack("<IIH", 1, 0xffffffff, 1) + data
+            self.assertEqual(c.call(op, games, body), (2, 0x57, b""))
 
     def test_attach_all_aliases_and_hidden_count(self):
         c = self.client("reader")
@@ -277,8 +305,9 @@ class DriveServerTests(unittest.TestCase):
         body = struct.pack("<IB", 0, 0) + p_field("SAVE*.DAT")
         reply = c.ok(OP_DFIND, games, body)
         cursor = struct.unpack("<I", reply[:4])[0]
-        name_len = reply[13]
-        self.assertEqual(reply[14:14 + name_len].decode(), "SAVE1.DAT")
+        name_len, = struct.unpack_from("<H", reply, 13)
+        self.assertEqual(len(reply), 15 + name_len)
+        self.assertEqual(reply[15:].decode(), "SAVE1.DAT")
         kind, status, _ = c.call(
             OP_DFIND, games, struct.pack("<IB", cursor, 0) + p_field(""))
         self.assertEqual((kind, status), (2, 0x12))  # no more files
