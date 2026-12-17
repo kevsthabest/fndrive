@@ -57,6 +57,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-17 | FNDRIVE seat | Hardware qualification preparation: runbook, staging list, batch files, server config under hardware/ — prepared only; the hardware run itself awaits the owner's own go | agent/fndrive/phase1-file-drive | prepared 2026-12-17 |
 | 2026-12-17 | FNDRIVE seat | 64 KiB SFT position wrap fix (owner's go, this date): dword position advance in w_read/w_write, DTA pointer normalization, >64 KiB regression test, server TCP_NODELAY | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | FNDRIVE seat | Review follow-ups to 31b1ebe (owner's typed yes, this date): chunk clamp at the DTA segment boundary, SFT size correction on zero-write truncation, non-repeating large-file patterns + straddle test; frame-size amendment proposal withdrawn pending latency measurement | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
+| 2026-12-17 | FNDRIVE seat | Review follow-up to e55440e (owner's go, this date): canonicalize the DTA pointer per chunk (FNSTACK rejects off+cap reaching 0x10000, equality included); mock enforces the real boundary rule; write-straddle test added | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
 | 2026-12-17 | Codex | Pinned SDA search mask correction | agent/codex/find-mask | released |
 | 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | released |
 | 2026-12-17 | Codex | CP437 and CP850 names | agent/codex/oem-names | released |
@@ -830,3 +831,42 @@ little, and a naive enlargement does not fit the 12 KB resident
 budget in any case. The signed contract stays unchanged. Next
 performance step is measurement (per-frame vs per-exchange
 latency on hardware), not a bigger frame.
+
+## 2026-12-17 — FNDRIVE seat — review follow-up to e55440e: the boundary is exclusive
+
+A second external review confirmed the position fix, the
+truncation bookkeeping and the new patterns, and caught one
+remaining discrepancy in the segment clamp — verified firsthand
+in FNSTACK's tcp.S before acting:
+
+```
+movw 16(%si),%ax     ; capacity
+addw 12(%si),%ax     ; + data offset
+jc   invalid_stream  ; carry -> invalid argument
+```
+
+FNSTACK rejects any buffer whose offset + capacity **carries**
+out of 16 bits — a buffer ending exactly at 0x10000 (FFF6h + 10)
+is refused, and the redirector treats that refusal as fatal to
+the session. The e55440e clamp allowed exactly that case, and
+the test mock shared the assumption (its assert permitted
+off + cap == 0x10000).
+
+Fix (owner's go, this date), per the review's recommendation:
+- Both verbs now hand FNSTACK a **canonical** DTA pointer per
+  chunk — segment advanced by the offset's whole paragraphs,
+  offset in 0..15 — so no call can come within hundreds of
+  bytes of the line. The clamp and the earlier normalization
+  are gone; one mechanism replaces both. The build shrank
+  42 bytes in the exchange.
+- The test mock now enforces FNSTACK's real rule (capacity 0,
+  or offset + capacity reaching 0x10000, returns FF03) and the
+  straddle assert is strict. A write-side straddle test joins
+  the read-side one. The read straddle test fails against the
+  e55440e binary under the corrected mock and passes now.
+
+Full suite **39/39 + 6/6 wire fixtures**; guest stage **19/19
+PASS**. New build: FNDRIVE.COM 14,319 bytes, sha256
+5c2c81b1d4d111f086916af30e68b25abe6f91762f6282f2de13837267ecf77e.
+This is the restage candidate; it supersedes 74860e6d, 98572c4f
+and 3e3fa234.

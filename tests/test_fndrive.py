@@ -322,6 +322,17 @@ class Dos:
         addr, req = self._req()
         (_size, _timeout, _lport, pport, ip1, ip2, ip3, ip4,
          data_off, data_seg, capacity, _actual, _cb_off, _cb_seg) = req
+        if al in (0x21, 0x22):
+            # FNSTACK tcp.S validates the data pointer with a
+            # 16-bit add and rejects on carry: capacity 0, or
+            # offset + capacity reaching 0x10000 (equality
+            # included), is an invalid argument. The mock must
+            # enforce the same line or it accepts buffers the
+            # real stack refuses.
+            self.fn_calls.append((al, data_seg, data_off, capacity))
+            if capacity == 0 or data_off + capacity >= 0x10000:
+                self.put("AX", 0xFF03)              # invalid argument
+                return
         if al == 0x20:                              # TCP connect
             try:
                 self.sock = socket.create_connection(
@@ -335,7 +346,6 @@ class Dos:
             return
         if al == 0x21:                              # TCP send
             assert capacity <= 256, "FNSTACK send cap is 256 bytes"
-            self.fn_calls.append((al, data_seg, data_off, capacity))
             data = bytes(uc.mem_read(lin(data_seg, data_off), capacity))
             try:
                 self.sock.sendall(data)
@@ -346,7 +356,6 @@ class Dos:
             self.put("AX", 0)
             return
         if al == 0x22:                              # TCP receive
-            self.fn_calls.append((al, data_seg, data_off, capacity))
             try:
                 data = self.sock.recv(capacity)
             except socket.timeout:
@@ -749,6 +758,36 @@ def test_read_with_dta_near_segment_end(booted):
     got = bytes(dos.uc.mem_read(lin(0x8000, 0xFE00), 8192))
     assert got == pattern[:8192]
     for fn, seg, off, cap in dos.fn_calls:
-        assert off + cap <= 0x10000, \
-            f"FNSTACK buffer wraps its segment: off={off:#x} cap={cap}"
+        assert off + cap < 0x10000, \
+            f"FNSTACK rejects this buffer: off={off:#x} cap={cap}"
     dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+
+
+def test_write_with_dta_near_segment_end(booted):
+    # Write-side mirror of the read straddle test: the chunk copy
+    # walks the DTA source with a 16-bit offset, and the pointer
+    # arithmetic must carry the source across the segment end
+    # instead of wrapping to the segment base.
+    dos, server, workspace = booted
+    pattern = bytes((((i >> 9) ^ i) & 0xFF) for i in range(200_000))
+    dos.uc.mem_write(lin(SDA_SEG, 0x0C),
+                     struct.pack("<HH", 0xFE00, 0x8000))
+    dos.uc.mem_write(lin(0x8000, 0xFE00), pattern[:8192])
+    set_sda_name(dos, "N:\\STRADW.BIN")
+    reset_sft(dos, mode=2)
+    dos.call_redirector(0x1117, es=SFT_SEG, di=0, cx=0)
+    assert dos.get("EFLAGS") & 1 == 0, "create failed"
+    dos.fn_calls.clear()
+    dos.call_redirector(0x1109, es=SFT_SEG, di=0, cx=8192)
+    assert dos.get("EFLAGS") & 1 == 0
+    assert dos.get("CX") == 8192
+    dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+    assert (workspace["games"] / "STRADW.BIN").read_bytes() == \
+        pattern[:8192]
+    for fn, seg, off, cap in dos.fn_calls:
+        assert off + cap < 0x10000, \
+            f"FNSTACK rejects this buffer: off={off:#x} cap={cap}"
+    # leave the module-scoped workspace as found
+    set_sda_name(dos, "N:\\STRADW.BIN")
+    dos.call_redirector(0x1113)
+    assert dos.get("EFLAGS") & 1 == 0

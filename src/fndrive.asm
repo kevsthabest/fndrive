@@ -1930,20 +1930,6 @@ w_read:
         mov     ax, CHUNK
 .chunk_set:
         mov     [io_chunk], ax
-        ; FNSTACK's contract forbids segment-wrapping buffers, so a
-        ; chunk may not cross the DTA segment end: clamp it to the
-        ; bytes left in the segment and let the loop continue at
-        ; the normalized base. Without this, a DTA within 502
-        ; bytes of the segment end wraps the receive pointer
-        ; mid-chunk.
-        mov     ax, [io_dta_off]
-        add     ax, [io_total]          ; low word = normalized off
-        neg     ax                      ; bytes to the end (0 = full)
-        jz      .room_ok
-        cmp     ax, [io_chunk]
-        jae     .room_ok
-        mov     [io_chunk], ax
-.room_ok:
         ; body: handle, offset = SFT position + total, count
         pop     bx
         push    bx
@@ -1959,15 +1945,20 @@ w_read:
         mov     ax, [io_chunk]
         mov     [di+8], ax
         mov     cx, 10
-        ; reply body goes straight to DTA + total, with the seg:off
-        ; pair normalized: a long call's later chunks can carry the
-        ; target past the segment end, and a wrapped offset would
-        ; land the data at the segment base instead.
+        ; reply body goes straight to DTA + total, the pointer in
+        ; canonical form: segment advanced by the offset's whole
+        ; paragraphs, offset left in 0..15. FNSTACK rejects any
+        ; buffer whose offset + length carries out of 16 bits —
+        ; tcp.S validates with addw and a carry check, so even a
+        ; buffer ending exactly at 0x10000 is refused — and a
+        ; canonical pointer keeps every call hundreds of bytes
+        ; away from that line, for chunks of any size.
         movzx   eax, word [io_dta_off]
         add     eax, [io_total]
-        mov     [rx_target_off], ax
-        shr     eax, 16
-        shl     eax, 12                 ; carried segments, in paragraphs
+        mov     dx, ax
+        and     dx, 0Fh
+        mov     [rx_target_off], dx
+        shr     eax, 4
         add     ax, [io_dta_seg]
         mov     [rx_target_seg], ax
         mov     al, OP_DREAD
@@ -2020,17 +2011,6 @@ w_write:
         mov     ax, CHUNK
 .chunk_set:
         mov     [io_chunk], ax
-        ; Same segment-end clamp as w_read: the copy below walks
-        ; the source with a 16-bit offset, and a chunk crossing the
-        ; DTA segment end would wrap it to the segment base.
-        mov     ax, [io_dta_off]
-        add     ax, [io_total]
-        neg     ax
-        jz      .room_ok
-        cmp     ax, [io_chunk]
-        jae     .room_ok
-        mov     [io_chunk], ax
-.room_ok:
 .send:
         pop     bx
         push    bx
@@ -2052,11 +2032,11 @@ w_write:
         movzx   eax, word [io_dta_off]
         add     eax, [io_total]
         mov     si, ax
-        shr     eax, 16
-        shl     eax, 12
+        and     si, 0Fh
+        shr     eax, 4
         add     ax, [io_dta_seg]
         mov     es, ax                  ; ES:SI = source in DTA,
-                                        ; normalized as in w_read
+                                        ; canonical as in w_read
         mov     di, body_buf+10
         mov     cx, [io_chunk]
         test    cx, cx
