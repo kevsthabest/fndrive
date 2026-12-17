@@ -521,7 +521,9 @@ def test_dfree_both_forms(booted):
 
 def test_find_first_next_and_label(booted):
     dos, server, workspace = booted
-    dos.uc.mem_write(lin(SDA_SEG, 0x2AA), bytes([0x16]))
+    # Poison the old assumed offset with the opposite search class.
+    dos.uc.mem_write(lin(SDA_SEG, 0x2AA), bytes([0x08]))
+    dos.uc.mem_write(lin(SDA_SEG, 0x24D), bytes([0x16]))
     set_sda_name(dos, "N:\\*.TXT")
     dos.call_redirector(0x111B)
     assert dos.get("EFLAGS") & 1 == 0, "find first failed"
@@ -531,7 +533,8 @@ def test_find_first_next_and_label(booted):
     assert dos.get("EFLAGS") & 1 == 1, "second find should exhaust"
     assert dos.get("AX") == 0x12
     # volume label comes from ATTACH, served locally
-    dos.uc.mem_write(lin(SDA_SEG, 0x2AA), bytes([0x08]))
+    dos.uc.mem_write(lin(SDA_SEG, 0x2AA), bytes([0x16]))
+    dos.uc.mem_write(lin(SDA_SEG, 0x24D), bytes([0x08]))
     set_sda_name(dos, "N:\\*.*")
     dos.call_redirector(0x111B)
     assert dos.get("EFLAGS") & 1 == 0

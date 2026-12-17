@@ -14,9 +14,9 @@
 ; the SFT arrives in ES:DI (size +11h, position +15h, flags +05h,
 ; attributes +04h, mode +02h, reference count +00h), and a CDS entry
 ; is 88 bytes with its flags word at +43h (published here as C000h:
-; network + physical). Two offsets rest on MS-DOS SDA convention and
-; are flagged for the guest stage in Handoff.md: the rename target
-; at SDA+11Eh and the find attribute at SDA+2AAh.
+; network + physical). Build 2046 stores SAttr at SDA+24Dh before
+; 111Bh. DosRenameTrue receives the secondary path at SDA+11Eh.
+; See tests/check_sda.py for the pinned binary evidence.
 ;
 ; Safety rules (SPEC 5.1, contract section 2): the core switches to
 ; its own stack on entry, calls no DOS services from handler
@@ -130,13 +130,11 @@ CDS_PUBLISHED   equ 0C000h      ; network + physical
 SDA_DTA         equ 0Ch         ; far pointer to current DTA
 SDA_PSP         equ 10h         ; current PSP word
 SDA_FNAME       equ 9Eh         ; primary filename, ASCIIZ, absolute
-SDA_FNAME2      equ 11Eh        ; rename target (MS-DOS convention,
-                                ; guest-stage verification pending)
+SDA_FNAME2      equ 11Eh        ; secondary path, DS:043Eh on build 2046
 SDA_XACTION     equ 2DDh        ; extended-open action word
 SDA_XATTR       equ 2DFh        ; extended-open attribute word
 SDA_XMODE       equ 2E1h        ; extended-open mode word
-SDA_FINDATTR    equ 2AAh        ; find-first attribute (MS-DOS
-                                ; convention, guest verification pending)
+SDA_FINDATTR    equ 24Dh        ; SAttr, DS:056Dh on build 2046
 
 ; FNSTACK 24-byte request block offsets (api-contract.md)
 RQ_SIZE         equ 0

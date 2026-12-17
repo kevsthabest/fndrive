@@ -53,7 +53,7 @@ before starting it; leave the result here when you stop.
 | 2026-12-16 | Codex | Wire candidate, transport checks and RC8 review | agent/codex/wire-review | released |
 | 2026-12-16 | FNDRIVE seat | Preparatory survey + wire-contract skeleton (no DOS code) | agent/fndrive/prep-survey-wire-draft | done 2026-12-16, see below |
 | 2026-12-17 | FNDRIVE seat | Phase 1 — file drive (redirector + D* drive-session server), per PLAN Phase 1 and the signed wire contract candidate 2 | agent/fndrive/phase1-file-drive | claimed 2026-12-17 |
-| 2026-12-17 | Codex | Pinned SDA search mask correction | agent/codex/find-mask | claimed |
+| 2026-12-17 | Codex | Pinned SDA search mask correction | agent/codex/find-mask | released |
 | 2026-12-17 | Codex | Slice 1a counted-string interoperability | agent/codex/counted-strings | released |
 | 2026-12-17 | Codex | CP437 and CP850 names | agent/codex/oem-names | released |
 | 2026-12-17 | Codex | Host file I/O and D7 boundary tests | agent/codex/file-io | released |
@@ -294,9 +294,21 @@ tail from a saved pointer, with MAP additionally preserving the
 tail across its alias copy; `pv_map` fetched FR_SI after loading
 the caller's DS, reading the frame from the caller's segment.
 
-Still guest-stage items (unchanged): SDA+11Eh rename-target offset
-and SDA+2AAh find-attribute offset rest on MS-DOS convention and
-are flagged in the source header; FreeDOS country-table
+## 2026-12-17 — Codex — build 2046 search mask
+
+The original 90f8eef fixture and assembly both used 2AAh. Build 2046
+stores BL at DS:056Dh before AX=111Bh. Its DTA store at DS:032Ch
+anchors SDA at DS:0320h, placing SAttr at +24Dh. DosRename passes
+DS:03BEh and DS:043Eh as source and destination, confirming +9Eh and
++11Eh. Reference kernel.asm lines 815–831 and dosfns.c lines 1077–1087
+agree. The fixture now sets opposite search classes at the old offset.
+
+Static check: python tests/check_sda.py PATH_TO_KERNEL.SYS. The original
+constant failed and the corrected three constants passed. Rebuild and
+rerun the redirector tests before relying on the new image. The prior
+COM hash and 9/9 result apply to the original code only.
+
+Still guest-stage items: verify actual find and rename calls, FreeDOS country-table
 compatibility of the OEM filename handling; real-kernel CDS
 publication and INT 24h retry behaviour. Next stage is the QEMU
 guest integration, which needs the owner's go.
