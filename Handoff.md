@@ -1135,3 +1135,33 @@ A (FNUPPER + standard FNDRIVE, WAD copies x3, DOOM from N:,
 drills), B (FNDBENCH comparison, only if Stage A still hits
 FF07) and C (FNIPX registration, combined S6CHECK, multiplayer,
 exit/relaunch cleanup) wait for the owner's explicit go.
+
+## 2026-12-17 - Luna (FNDRIVE seat) - staging correction: stack images need the lease config
+
+The FNUPPER.COM / FNSTACK.COM staged above are the unconfigured
+stock images: their FNCONFIG block carries placeholder addresses
+(192.0.2.2 / 192.0.2.1, TEST-NET). On hardware they install
+cleanly but no connection ever leaves the machine - FNDRIVE LOAD
+reported error 15 for both mappings and the drive server saw no
+attempt at all. The loadable bench images are produced by
+fnstack's configure.py, which patches FNCONFIG from a lease
+file; the proven lease (read from the old FNUBENCH's own bytes)
+is local 192.168.2.60, peer 192.168.2.148, mask 255.255.255.0,
+gateway 0.0.0.0.
+
+Configured images built from b80dea3 with that lease and staged
+to C:\FNTEST via AGENTD, hash-verified on the machine:
+FNUBENCH.COM 19,973 B SHA256 1c7e43a601b1430159748634637de1daa39ab1328bb78866362018032f7a8982;
+FNBENCH.COM 19,285 B SHA256 e38b962ac93b465bf4d6e703f1e7ca6a748853982f62d4889974bb91e13dc36f.
+Old builds preserved as FNUBENCH.BK2 / FNBENCH.BAK (FNUBENCH.BAK
+also remains). The stock FNUPPER.COM / FNSTACK.COM stay in
+C:\FNTEST as the unconfigured reference images.
+
+Interim hardware evidence (before this correction): with the
+old configured FNBENCH (b1681b5-era code) resident, the new
+standard FNDRIVE.COM mapped both drives and a WAD copy ran -
+then died at 447,336 bytes with client Last error FF07 op 12
+and a clean server record (928 requests / 928 replies). That
+is the old stack's wait-cap failure under the new client, not
+a verdict on b80dea3. Stage A on the configured new stack is
+still owed.
