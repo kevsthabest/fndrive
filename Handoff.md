@@ -1291,3 +1291,22 @@ the hardware record of 2026-12-17 evening. Restaging it to
 C:\FNDRIVE\FNDRIVE.COM on the DynaBook and the confirmation
 copy under a LAZYDOG packet capture remain, at the owner's
 convenience.
+
+## 2026-12-18 - Luna (FNDRIVE seat) - promoted build restaged; surviving WAD copy byte-verified
+
+Via AGENTD (Option 4 boot, owner's "agent is up"): the
+promoted standard build is now C:\FNDRIVE\FNDRIVE.COM,
+read back and hash-verified on the machine (15,859 B,
+SHA-256 d9d23ad0...). The cf66782 standard build is kept as
+C:\FNDRIVE\FNDRIVE.BK4. FNDBENCH.COM remains in place,
+byte-identical to the promoted build and now redundant.
+
+Hash verification of the Stage B copies: C:\FNQTEST holds a
+single DOOM1.WAD - the successive copies overwrote the same
+destination - and it hashes 1d7d43be..., byte-identical to
+the served source on LAZYDOG. The surviving copy (the last
+written, Stage B copy 3) is therefore byte-proven; the two
+earlier completions rest on their server-side EOF records
+and exact sizes. Still owed: the confirmation copy on the
+promoted build under the LAZYDOG packet capture, the
+read-only and server-disconnect drills, and Stage C.
