@@ -1464,3 +1464,41 @@ wait, so the 15-minute survival test cannot run in this form. The
 INT 1Ch hypothesis for the mid-game freeze is neither convicted nor
 cleared; the experiment never reached the game. Evidence handed to the
 FNIPX seat; capture at C:\Users\kevst\fndrive-hw\capture213.pcapng.
+
+### FNIPXTX first run (2026-12-18 ~17:49 AST, FNDRIVE seat setup + capture)
+
+FNIPXTX.COM (FNIPX seat, branch agent/fnipx/tx-diagnostic 80adef6,
+6,866 B, sha256 ebc785db...) staged to C:\FNTEST via AGENTD, hash
+verified on the machine. Run on Option 6 (FNUBENCH 576 B build) against
+a fresh DOSBox pair on LAZYDOG. Note: client.conf was still the 2B
+variant (connect via 192.168.2.148), so the DynaBook was
+consoleplayer 0 for this run.
+
+Result: CONNECTED, map loaded, the owner walked a few steps, then
+movement stalled. NOT the hard-freeze signature: both ends exited
+cleanly, no power cycle. Post-exit readout from the resident driver:
+tx_fail_count = 2350, last_tx_err = FF06 (would-block).
+
+Capture (pktmon, LAZYDOG): DOSBox->DynaBook UDP 213 flowed the whole
+session (1,605 deduped pkts, mostly 54 B, never stopped). ARP replies
+.148->.60 at rel 216.5 s and 246.4 s (29.9 s apart — FNSTACK's
+540-tick ~29.66 s ARP TTL), then at ~1 Hz continuously from rel
+~274.8 s for ~58 s: the DynaBook kept re-requesting the peer's MAC
+while (per the counters) every send failed FF06. 2,350 failures is
+roughly DOOM's send rate across the stall window.
+
+CAVEAT (this seat's error): the MAC-filtered capture scripts caught
+only the LAZYDOG->DynaBook direction — zero DynaBook-sourced frames in
+20,316 packets — so the capture cannot speak about the DynaBook's UDP
+directly. The TX account rests on the FNIPX counters + ARP-reply
+cadence. A bidirectional capture method is owed before the next run.
+
+Working hypothesis (with the FNSTACK seat): after ~two ARP TTL
+cycles the peer's ARP entry stopped sticking; sends pended on ARP
+resolution -> FF06 storm -> ticcmds stopped leaving -> lockstep
+stall; RX unaffected, nothing crashed. The AL=0 change absorbed 2,350
+errors the old build would have treated as fatal — consistent with
+H-TX-ERROR as the hard-freeze mechanism, root one layer down in
+FNSTACK's ARP/send path. FNIPXTX survival question (15-20 min) stays
+open; the stall intervened first. Evidence: captures/capture-20261218-172541.pcapng
+in the FNDRIVE seat's workspace; pointers sent to both seats.
