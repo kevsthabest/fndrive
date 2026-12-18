@@ -1348,3 +1348,36 @@ only path to the cause.
 
 Phase 1 qualification is complete except Stage C (FNIPX
 combined) and the merges.
+
+## 2026-12-18 - Luna (FNDRIVE seat) - root-cause correction: the lost window update
+
+The entry above aimed the follow-up at the server's send
+path; a fuller dissection of the same capture corrects that.
+drive_server.py does one sendall() per reply with
+TCP_NODELAY set - there is no chunked send loop, and the
+server is not where the wait lives.
+
+The mechanism, from the capture: FNSTACK's receive window
+is a fixed 256 bytes, so every 518-byte reply crosses it
+twice (256 sent, win 0; header read, win 16; 240 body bytes
+read, win 256; next 256; final 6). In the stall, the win-256
+update never reached LAZYDOG: the window sat at 16 with 262
+bytes pending, Windows' silly-window avoidance held the
+data, and only the persist timer at +5.002 s forced out a
+16-byte probe, after which the rest followed at once.
+FNDRIVE's ~4.95 s budget expires just before that recovery -
+which is why FF07 was so consistent. Across the capture,
+6,485 of 6,487 win-16 updates were followed by win-256
+(median 1.26 ms); the stall is the sole exception. FNSTACK
+sends each window update exactly once, with no
+re-advertisement, so one lost pure ACK deadlocks the
+transfer until the peer's persist probe.
+
+Fix options (owner's decision): (1) FNSTACK re-sends the
+window ACK if no segment arrives within a few ticks -
+smallest, closes the FF07 class; (2) a larger FNSTACK
+window (1024 B, +768 B resident) - the whole frame fits and
+it is also the speed lever; (3) server caps DREAD replies
+at 240 B - no client change, roughly halves bytes per
+cycle. Full analysis:
+workspace/proactivity/fndrive-ff07-root-cause-2026-12-18.md
