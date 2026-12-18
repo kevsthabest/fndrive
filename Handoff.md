@@ -1310,3 +1310,41 @@ earlier completions rest on their server-side EOF records
 and exact sizes. Still owed: the confirmation copy on the
 promoted build under the LAZYDOG packet capture, the
 read-only and server-disconnect drills, and Stage C.
+
+## 2026-12-18 - Luna (FNDRIVE seat) - confirmation copy, both drills, and the stall on the wire
+
+Confirmation copy on the promoted build: completed in full
+(EOF reads at offset 4,196,020, 00:13:16 AST), one session,
+no reconnect. The promoted standard build is now
+hardware-proven in its own name, not only by byte identity.
+
+Drill 1 (read-only): a write to P: was refused at the
+console - PASS (owner's report).
+
+Drill 2 (server disconnect): the drive server was killed
+from LAZYDOG mid-transfer at the owner's signal (transfer
+flowing at offset ~480,658); the client failed cleanly, the
+server was restarted, and FNDRIVE RECONNECT re-attached both
+mappings at 00:20:45 (FREEDOS read-only, GAMES writable) -
+PASS.
+
+Root-cause evidence for the FF07 stalls: the confirmation
+copy rode through one 5.0 s stall at offset 3,712,322 inside
+the pktmon capture window. Packet dissection (LAZYDOG's own
+capture point): the client ACKed the server's 256-byte chunk
+at 00:12:48.127; the wire was then completely silent for
+5,002 ms - no retransmissions (nothing was unacknowledged),
+no client packets - and at 00:12:53.129 the server sent the
+remaining bytes of the same reply frame. The stall is
+therefore generated on the server side: the server held
+unsent reply data for ~5 s with the client's window open.
+The DynaBook, its Wi-Fi and the packet driver are cleared
+by this capture. Prime suspect is now the server's chunked
+send path over the 256-byte window (a fixed ~5 s wait);
+auditing drive_server.py's send loop is the next step and
+needs no hardware. The FNSTACK counter work (their step
+0.3x) remains useful corroboration but is no longer the
+only path to the cause.
+
+Phase 1 qualification is complete except Stage C (FNIPX
+combined) and the merges.
