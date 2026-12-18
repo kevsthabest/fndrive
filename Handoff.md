@@ -1237,3 +1237,23 @@ standard build / amending contract section 2 is the owner's
 decision, not taken here. Still owed from the plan: DOOM
 from N: past R_Init, read-only and server-disconnect drills,
 byte-hash verification of the copied WADs, Stage C (FNIPX).
+
+## 2026-12-17 - Luna (FNDRIVE seat) - DOOM runs from N: - Phase 1 milestone
+
+DOOM launched from the network drive (DOOMN.BAT, FNDBENCH
+session) read through W_Init / M_Init / R_Init - the phase
+where the bdce903 build halted with JemmEx exception 06 -
+reached gameplay, and the owner completed a level. Loading
+pauses are visible in play (the disk-access icon) at the
+current ~14 KB/s, but the game is playable.
+
+This is the Phase 1 first milestone: DOOM running directly
+from a network drive over Wi-Fi. Qualifiers, stated plainly:
+it ran on the experimental FNDBENCH build whose session
+survived; the standard build's 1-in-3 copy record makes its
+DOOM survival doubtful, untested. The R_Init halt did not
+recur on a healthy session; its root cause remains unproven.
+Still owed: read-only drill, server-disconnect drill,
+byte-hash verification of the copied WADs, Stage C, and the
+owner's decision on promoting the continue-on-FF07 behaviour
+into the standard build (contract section 2).
