@@ -1257,3 +1257,25 @@ Still owed: read-only drill, server-disconnect drill,
 byte-hash verification of the copied WADs, Stage C, and the
 owner's decision on promoting the continue-on-FF07 behaviour
 into the standard build (contract section 2).
+
+## 2026-12-17 - Luna (FNDRIVE seat) - promotion: continue-on-FF07 becomes standard
+
+Claim: FNDRIVE seat, promotion step, branch
+agent/codex/timeout-audit (the timeout-audit line, by the
+owner's direction 2026-12-17 20:11 AST: "Promote, and set up
+the capture + FNSTACK counter ask").
+
+The owner's ruling promotes the bench behaviour into the
+standard build and amends contract section 2 accordingly
+(amendment recorded in WIRE-CONTRACT-DRAFT.md with its
+evidence basis). The change itself is small: the two
+%ifdef BENCH_CONTINUE_TIMEOUT guards in tcp_send_all /
+tcp_recv_exact are removed, so a data-path FF07 takes the
+would-block continuation - current byte cursor, original
+absolute deadline, 2,048 progress-call bound - in every
+build. Budget exhaustion still fails the operation with
+FF07; connect/close and FF09/FF0A are unchanged; no frame is
+ever resent. The bench soak test now builds the plain source
+and asserts the same resume behaviour against the standard
+build. FNDBENCH.COM as a separate artefact ends here: the
+standard build is the bench build.

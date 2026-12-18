@@ -560,11 +560,11 @@ tcp_send_all:
         call    fn_call
         pop     si
         pop     cx
-%ifdef BENCH_CONTINUE_TIMEOUT
-        ; Only resume this exact byte range. The original budget still applies.
+        ; A data timeout resumes this exact byte range (contract
+        ; section 2, as amended 2026-12-17). The original budget
+        ; still applies: the deadline and progress cap bound it.
         cmp     ax, FN_TIMEOUT
         je      .would_block
-%endif
         cmp     ax, FN_WOULDBLOCK
         je      .would_block
         test    ax, ax
@@ -642,11 +642,11 @@ tcp_recv_exact:
         call    fn_call
         pop     si
         pop     cx
-%ifdef BENCH_CONTINUE_TIMEOUT
-        ; Only resume this exact byte range. The original budget still applies.
+        ; A data timeout resumes this exact byte range (contract
+        ; section 2, as amended 2026-12-17). The original budget
+        ; still applies: the deadline and progress cap bound it.
         cmp     ax, FN_TIMEOUT
         je      .would_block
-%endif
         cmp     ax, FN_WOULDBLOCK
         je      .would_block
         test    ax, ax

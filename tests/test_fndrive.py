@@ -926,10 +926,13 @@ def test_read_rejects_oversized_reply_before_dta_write(booted, monkeypatch):
     assert dos.uc.mem_read(lin(DTA_SEG, 0), 2) == b"--"
 
 
-def test_bench_timeout_resumes_partial_frame(workspace, monkeypatch, tmp_path):
+def test_timeout_resumes_partial_frame(workspace, monkeypatch, tmp_path):
+    # The continue-on-timeout behaviour was promoted into the
+    # standard build (contract section 2, as amended 2026-12-17);
+    # this builds the plain source, no define.
     import subprocess
     out = tmp_path / "BENCH.COM"
-    subprocess.run(["nasm", "-DBENCH_CONTINUE_TIMEOUT", "-f", "bin",
+    subprocess.run(["nasm", "-f", "bin",
                     "-o", out, ROOT / "src" / "fndrive.asm"], check=True)
     monkeypatch.setitem(globals(), "COM", out)
     server = start_server(workspace)

@@ -81,6 +81,20 @@ data timeout requires bounded close. FF09h/FF0Ah fail the session.
 Never replay a frame. On a bad connection invalidate the local
 generation before cleanup, even if close fails.
 
+**Amendment (owner's ruling, 2026-12-17):** on a data send or
+receive, FF07h no longer ends the operation by itself. The
+client continues the in-progress byte-stream transfer at the
+current cursor — never resending a frame — while the
+transaction's absolute tick budget and the 2,048 progress-call
+bound remain. Exhausting that budget still ends the operation
+with FF07h, and a timed-out connect or close still retires the
+stream. FF09h/FF0Ah still fail the session. Basis: on hardware
+the standard behaviour completed 1 of 3 sustained 4 MB
+transfers (FF07 at wandering offsets, server clean every
+time), while the continue behaviour completed 3 of 3 on one
+session, rode through a 5.0 s stall, and ran DOOM from the
+drive to a completed level.
+
 Use a private stack, interrupts enabled for foreground FNSTACK calls,
 no DOS services in handler context. After 540 idle ticks check HEALTH
 on the next redirector entry within the same operation deadline. No
