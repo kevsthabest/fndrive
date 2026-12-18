@@ -1279,3 +1279,15 @@ ever resent. The bench soak test now builds the plain source
 and asserts the same resume behaviour against the standard
 build. FNDBENCH.COM as a separate artefact ends here: the
 standard build is the bench build.
+
+Promotion verification, completed after the commit above:
+the QEMU guest stage re-ran against the promoted build and
+passed in full (GUEST RUN PASS), including the
+5,000,000-byte sustained COPY byte-verified on the server.
+The promoted standard build is therefore verified at every
+level the bench build was: unit/emulator suite, guest stage,
+and - by byte identity with FNDBENCH.COM (SHA-256 d9d23ad0) -
+the hardware record of 2026-12-17 evening. Restaging it to
+C:\FNDRIVE\FNDRIVE.COM on the DynaBook and the confirmation
+copy under a LAZYDOG packet capture remain, at the owner's
+convenience.
