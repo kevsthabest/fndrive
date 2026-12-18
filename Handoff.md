@@ -1407,3 +1407,20 @@ server, not the client.
   Evidence handed to the FNIPX seat. Stage C stands: coexistence and
   connect PASS; sustained netplay blocked on the FNIPX freeze, which is
   that seat's open defect.
+
+### Window-fix FNSTACK staged (2026-12-18 ~01:24 AST, FNDRIVE seat)
+
+At the owner's go, the FNSTACK seat's window-readvertise build (fnstack
+branch agent/fnstack/window-readvertise: f7cc52d Option 1 re-advertisement
++ tiny-window suppression, c33f366 Option 2 inbox 576) was configured with
+the proven lease (192.168.2.60 / peer 192.168.2.148 / /24 / gw 0.0.0.0;
+FNCONFIG bytes read back and verified, not assumed) and staged to
+C:\FNTEST via AGENTD, all hash-verified on the machine:
+
+- FNUBENCH.COM da7eac1a... (configured FNUPPER; old build -> FNUBENCH.BK3)
+- FNBENCH.COM 0ce39bf6... (configured FNSTACK; old -> FNBENCH.BK2)
+- FNUPPER.COM c1d66992... (stock; old -> FNUPPER.BK2)
+- FNSTACK.COM 9969b1e2... (stock; old -> FNSTACK.BK2)
+
+Hardware qualification owed: Option 6 boot, WAD copy (stall watch — the
+fix should remove the ~5 s persist-timer stalls), DOOM from N:.
