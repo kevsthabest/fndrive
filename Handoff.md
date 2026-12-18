@@ -1445,3 +1445,22 @@ Option 6 boot, drive server pid 30580, pktmon capture on :18023.
 
 Qualification: PASS. Remaining programme items: the branch merges
 (owner's call) and the FNIPX freeze (FNIPX seat).
+
+### FNIPXNP survival test attempt (2026-12-18 17:01–17:04 AST, FNDRIVE seat setup)
+
+Fresh DOSBox server (pid 53648) + client relaunched on LAZYDOG; UDP-213
+capture armed. FNIPXNP.COM (timeout-audit build 980ed61f) registered
+against the fresh server, but the DOOM connect handshake starved:
+IPXSETUP on the DynaBook sat at "Listening for network start info" while
+DOSBox sat at "Sending Network start info". Capture (deduped): the
+DynaBook sent 19 packets, last at 17:01:50.060; DOSBox then sent 1,269
+packets — a steady 46-byte start-info retransmission every ~57 ms —
+with ZERO replies from the DynaBook for ~110 s. Esc cancelled the DOSBox
+side; the DynaBook stayed hung and needed a power cycle.
+
+Verdict: FNIPXNP as built cannot complete a DOOM connect — the
+no-callback foreground pump is never driven during IPXSETUP's listening
+wait, so the 15-minute survival test cannot run in this form. The
+INT 1Ch hypothesis for the mid-game freeze is neither convicted nor
+cleared; the experiment never reached the game. Evidence handed to the
+FNIPX seat; capture at C:\Users\kevst\fndrive-hw\capture213.pcapng.
