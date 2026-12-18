@@ -1502,3 +1502,39 @@ H-TX-ERROR as the hard-freeze mechanism, root one layer down in
 FNSTACK's ARP/send path. FNIPXTX survival question (15-20 min) stays
 open; the stall intervened first. Evidence: captures/capture-20261218-172541.pcapng
 in the FNDRIVE seat's workspace; pointers sent to both seats.
+
+### ARP-fix (0.4b) hardware run — ARP cleared, hard freeze recurs (2026-12-18 ~18:43 AST)
+
+FNSTACK 0.4b (branch agent/fnstack/arp-traffic-refresh 9f7ddc7) staged
+via AGENTD: FNUBENCH 81a2f816..., FNBENCH 45f8ebd8..., FNUPPER
+7489b92c..., FNSTACK 2acaa1bf..., all hash-verified on the machine,
+old builds kept as .BK backups. Configure recipe first proven by
+reproducing the qualified FNUBENCH da7eac1a from the old FNUPPER
+byte-for-byte. Original client.conf restored (DynaBook =
+consoleplayer 1, exact freeze-#5 conditions); FNIPXTX as IPX driver;
+bidirectional UNFILTERED capture (capstart213c — the MAC-filter flaw
+from the 17:49 run is retired; filtering now happens at analysis).
+
+Side finding: the drive server's "no banner" probe result was the
+server's peer allowlist refusing a localhost probe, not a wedge;
+server restarted anyway and is healthy (same code/config).
+
+Result: connected, played, then at ~44 s into the UDP flow the
+DynaBook's transmissions stopped mid-tic — steady ~28 ms cadence,
+normal 54/62 B sizes, no gaps > 2 s, no wind-down — and the machine
+hard-locked (glitchy Mode X screen, CAD dead, power cycle; owner
+report). DOSBox kept sending 31.9 s into the silence. FNIPXTX
+counter readout lost with the lock.
+
+ARP verdict from the wire (2,320 deduped session frames): ZERO ARP
+requests from the DynaBook all session, no re-resolution, no 1 Hz
+storm — the 0.4b traffic-refresh held completely. The ARP chapter
+is closed. The hard freeze (freezes #1-#5 signature) persists with
+both the FNIPX fatal-error path removed AND ARP fixed, on a clean
+wire with no TX-error storm: H-TX-ERROR alone does not explain it,
+and the 17:49 stall (consoleplayer 0) and this lock (consoleplayer
+1) are different failure modes. Live suspect: Neon's Proposal 2C
+(FNSTACK tick-path STI / nested reflection); 2A (NP2 pump stub) is
+the other discriminator. Evidence: captures/filtered-181410.pcapng
++ analysis-181410.txt in the FNDRIVE seat's workspace; pointers sent
+to both seats. Next commission is the owner's call.
