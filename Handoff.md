@@ -1381,3 +1381,29 @@ it is also the speed lever; (3) server caps DREAD replies
 at 240 B - no client change, roughly halves bytes per
 cycle. Full analysis:
 workspace/proactivity/fndrive-ff07-root-cause-2026-12-18.md
+
+### Stage C — combined FNIPX run (2026-12-18 01:02–01:05 AST, FNDRIVE seat)
+
+Registration first failed against the Dec-16 DOSBox IPXNET server (single
+30-byte registration packet captured arriving at LAZYDOG 00:56:25.615, no
+reply sent). Both DOSBox instances were then found exited; relaunched fresh
+from the eXoDOS-bundled DOSBox.exe with fnipx-dosbox/server.conf +
+client.conf (server pid 54564, UDP 213 bound). On the fresh server the
+timeout-audit FNIPX.COM registered immediately — the owed plain-FNIPX
+control passes on the audit build; the original failure was the stale
+server, not the client.
+
+- S6CHECK /M with FNUPPER + FNDRIVE + FNIPX resident: 596 KiB conventional
+  free. Memory coexistence PASS.
+- DOOM (from local C:\GAMES\DOOM this run, so FNDRIVE was resident but not
+  in the data path) connected DynaBook <-> DOSBox and loaded. Netplay
+  froze at 01:03:51 AST: the UDP-213 capture shows the DynaBook's last
+  packet at 01:03:51.788 while DOSBox kept sending 54-byte packets until
+  the capture stopped at 01:04:47 (~56 s of one-way traffic). Esc on the
+  laptop produced a grid-pattern screen, CAD dead — the FNIPX seat's known
+  freeze signature (fifth occurrence; first on the audit builds, first
+  with a full wire capture). The second-game cleanup leg was not reached.
+- Capture: C:\Users\kevst\fndrive-hw\capture213.pcapng on LAZYDOG.
+  Evidence handed to the FNIPX seat. Stage C stands: coexistence and
+  connect PASS; sustained netplay blocked on the FNIPX freeze, which is
+  that seat's open defect.
