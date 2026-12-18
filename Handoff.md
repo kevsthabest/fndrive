@@ -1424,3 +1424,24 @@ C:\FNTEST via AGENTD, all hash-verified on the machine:
 
 Hardware qualification owed: Option 6 boot, WAD copy (stall watch — the
 fix should remove the ~5 s persist-timer stalls), DOOM from N:.
+
+### Window-fix FNSTACK qualified on hardware (2026-12-18 16:43–16:58 AST)
+
+FNUBENCH.COM da7eac1a (window-readvertise build) + promoted FNDRIVE.COM,
+Option 6 boot, drive server pid 30580, pktmon capture on :18023.
+
+- WAD copy (N: -> C:\FNQTEST): completed first attempt, 16:43:37–16:46:13
+  (~2 min 20 s, ~30 KB/s average vs ~14 KB/s pre-fix; mid-run pace
+  ~40 KB/s). Server log: final DREAD 210 bytes at 4,195,810, EOF at
+  4,196,020. Capture analysis: 8,470 server segments, ZERO
+  retransmissions, advertised windows cycle on 576 (576/58/330), the old
+  16/256 pattern gone, and NO ~5 s persist-timer stall anywhere in the
+  stream (largest in-stream gap ~1 s; multi-second gaps only at phase
+  boundaries). The FF07 mechanism is closed on hardware.
+- DOOM from N:: through R_Init, E1M1 completed, E1M2 reached (owner
+  report 16:58 AST). Some stuttering under on-demand WAD reads, not
+  unplayable — the residual is the per-frame round-trip cost of the
+  502-byte contract, not the window defect.
+
+Qualification: PASS. Remaining programme items: the branch merges
+(owner's call) and the FNIPX freeze (FNIPX seat).
