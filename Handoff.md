@@ -1709,3 +1709,18 @@ explained by this (a slow peer cannot hard-lock the
 DynaBook). Confs now pinned cycles=10000 (backups
 .bak-cycles); owner's session at 10000 "feels much better
 on both devices". Arm A legs still untested.
+
+Owner root-cause findings (2026-12-19, reported by Kevin):
+(1) FNDRIVED UNLOAD bug: pv_unload calls INT 60h AH=03h
+(release_type) twice without preserving DS/ES/BP around the
+driver call; if ATHPKT's release_type modifies DS, the
+second handle (pkt_handle_arp) does not release cleanly —
+leaving the 0x0800 registration wedged for the next binder.
+Matches the wire evidence exactly. (2) FNIPXD phantom-node
+mechanism: it self-delivers its own broadcasts before
+send_udp_tx succeeds; his fix orders self-delivery after a
+successful send. Both fixes fold into whichever arm wins
+the A/B; Arm A is not blocked on them. Arm A prep done
+13:20 AST: DOSBox relaunched fresh on the pinned
+cycles=10000 confs, capture capture-20261219-132007.etl
+armed, A/B server confirmed on 8023.
