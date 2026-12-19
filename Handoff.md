@@ -1538,3 +1538,33 @@ and the 17:49 stall (consoleplayer 0) and this lock (consoleplayer
 the other discriminator. Evidence: captures/filtered-181410.pcapng
 + analysis-181410.txt in the FNDRIVE seat's workspace; pointers sent
 to both seats. Next commission is the owner's call.
+
+### Proposal 2C hardware run — falsified as the fix (2026-12-19 ~01:19 AST)
+
+FNSTACK tick-sti-test (35eed18; FNUBENCH 3f7d8fa6..., FNUPPER
+2cc063eb..., bases hash-verified, configured with the proven lease)
++ FNIPXTX, original client.conf (consoleplayer 1), bidirectional
+capture. FNIPXNP2.COM (2cc8f0f7...) also staged this session.
+
+Owner report: ~5 FPS start to finish, imp fireballs visibly slower,
+reached E1M2, then the same hard lock (power cycle).
+
+Wire (1,528 deduped session frames): the DynaBook sent only 120 UDP
+packets all session (~3.5/s, with 4.2 s and 3.1 s holes in the first
+12 s) against DOSBox's 1,404 — versus the 0.4b run's balanced
+1,082/1,234 at a steady ~28 ms cadence. DOSBox kept sending 54.6 s
+after the DynaBook's last packet. ARP clean again (zero DynaBook
+ARP requests). Note: wall-clock vs wire-window anchoring is not
+fully reconciled (pktmon dropped 1,896 packets); the rate asymmetry
+and the clean ARP are anchor-independent.
+
+Verdict: 2C is falsified as the fix. Masking the tick path
+end-to-end starved the transmit supply the game depends on (the
+owner's 5 FPS) and the hard lock arrived anyway. The earlier
+"survival extended" impression was the game running at ~1/7 rate,
+not longevity in tic terms. The tick/callback complex remains the
+suspect area; NP2 (no callback at all, already staged) is the
+deciding test, to run against the 0.4b stack (FNUBENCH .BK swap)
+so the callback is the only variable. Evidence:
+captures/filtered-010814.pcapng + analysis-010814.txt; pointers
+sent to both seats.
