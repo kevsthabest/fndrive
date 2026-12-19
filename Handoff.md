@@ -1600,3 +1600,19 @@ and DOOM's DPMI/NetISR interaction with the resident drivers.
 Re-aimed suspect list sent to both seats. Evidence:
 captures/filtered-012405.pcapng + analysis-012405.txt; owner photo
 of the frozen frame in the FNDRIVE chat (2026-12-19 01:36 AST).
+
+### Neon round-3 audit — triage note (2026-12-19 ~01:47 AST)
+
+Neon's headline claim verified firsthand against 35eed18: 2C's
+STI gate is `cmpb $0,ticking / jne skip / sti` (entry.S:435-437,
+repeated 542-545, 599-602) — foreground passes (ticking == 0)
+STI unconditionally, by the build's own comment ("unmask exactly
+as before"). So 2C excluded tick-path STI only; the foreground
+STI inside DOOM's DPMI-reflected NetISR path was never tested.
+The "four exclusions" summary stands for ARP, H-TX-ERROR, the
+tick path, and the callback — with that scope correction on the
+STI item. Neon's D4 (preserve caller IF at FNSTACK entry) is the
+untested single-variable test that follows. NP2 wrapper pushf/
+popf omission also verified (fnipx.asm:1665+); low relevance.
+Full Neon text pasted in the FNDRIVE chat 2026-12-19 01:47 AST.
+Awaiting the owner's ruling on D1/D4/decouple.
