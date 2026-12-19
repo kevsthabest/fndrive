@@ -1568,3 +1568,35 @@ deciding test, to run against the 0.4b stack (FNUBENCH .BK swap)
 so the callback is the only variable. Evidence:
 captures/filtered-010814.pcapng + analysis-010814.txt; pointers
 sent to both seats.
+
+### NP2 hardware run — callback cleared (2026-12-19 ~01:35 AST)
+
+FNIPXNP2.COM (2cc8f0f7...) on the 0.4b stack (FNUBENCH restored
+from FNUBENCH.BK5 to 81a2f816..., hash-verified; 2C build displaced),
+original client.conf (consoleplayer 1), bidirectional capture.
+
+Owner report: connected (the exec-time NetISR patch worked — NP
+starved in this seat, NP2 did not), ~18 FPS at best decaying
+(10 s per 360 early, ~12 s late), reached E1M2, then locked at
+~9 min. Photo evidence: a COHERENT frozen E1M2 frame, HUD intact —
+no text-dump/Mode X garbage of the earlier freezes; the machine
+stopped clean between frames. NP2 readout lost with the lock.
+
+Wire (1,266 deduped session frames): DB->LD 467 pkts, LD->DB 795;
+rates far healthier than the 2C run (late-window ~17-22 pkt/s vs
+2C's ~3.5/s crawl — NP2 was not TX-starved). DB transmissions end
+abruptly mid-flow at rel 46.3 s; DOSBox sent 16.2 s into the
+silence. ARP clean (fourth confirmation). Wall-clock vs
+wire-window anchoring remains unreconciled; the terminal signature
+and ARP facts are anchor-independent.
+
+Verdict: NP2 FALSIFIES the callback hypothesis. The hard lock has
+now survived four independent exclusions: FNIPX fatal-error path
+(AL=0), ARP starvation (0.4b), tick STI (2C), and the INT 1Ch
+callback itself (NP2). Remaining shared layers: FNSTACK core
+step()/ring/ATHPKT under sustained UDP load, FNIPX foreground
+dispatch/ECB machinery (common to the standard and NP2 builds),
+and DOOM's DPMI/NetISR interaction with the resident drivers.
+Re-aimed suspect list sent to both seats. Evidence:
+captures/filtered-012405.pcapng + analysis-012405.txt; owner photo
+of the frozen frame in the FNDRIVE chat (2026-12-19 01:36 AST).
