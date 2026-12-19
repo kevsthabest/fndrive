@@ -1616,3 +1616,30 @@ untested single-variable test that follows. NP2 wrapper pushf/
 popf omission also verified (fnipx.asm:1665+); low relevance.
 Full Neon text pasted in the FNDRIVE chat 2026-12-19 01:47 AST.
 Awaiting the owner's ruling on D1/D4/decouple.
+
+### A/B Wi-Fi bundle staged — Arm B ready, Arm A blocked on resident cap (2026-12-19 ~11:53 AST)
+
+Owner-supplied dynabook-ab-wifi-bundle.zip; all files verified
+against its SHA256SUMS. LAZYDOG: production drive server
+(TCP 18023, pid 50456) untouched; its file backed up
+(drive_server.py.bak-20261219); A/B instance running alongside
+as drive_server_ab.py + workspaces-ab.json (port 8023) with
+--wifi --udp: "TCP+UDP max_chunk=1400", pid 42972. DOSBox
+IPXNET relaunched fresh (UDP 213).
+
+DynaBook (AGENTD): backups taken (FNDRIVE.ABK; FNTEST .ABKs).
+C:\ARM_A: FNDRIVEW.COM (b12dd46f...), FNIPXNP2.COM wifi-opt
+(b5c67888...), FNDRIVE.CFG (SERVER .148, PORT 8023, LOCAL .60,
+KEYFILE C:\FNDRIVE\KEY.TXT) + production CFG reference copy.
+C:\ARM_B: FNDRIVED.COM (7c223ce0...), FNIPXD.COM (8de7eecd...),
+FNIPXDT.COM (5c2b06fc...), same CFG. All hashes PASS on-machine.
+
+BLOCKER (Arm A): fnstack-wifi-opt.patch applies clean to
+9f7ddc7 but does not link — link.ld resident caps are 0x6000
+low / 0x6600 upper; relaxed-cap probe: FNSTACK.COM 34,009 B,
+FNUPPER resident 42,112 B (8x1,514 B ring + 4 KiB inbox exceed
+the locked budget by ~9-16 KB). Source-only branch pushed:
+agent/fnstack/wifi-opt-arm-a (no PR). Cap raise vs ring/inbox
+shrink is the owner's/FNSTACK seat's call. Bundle fnipxd suite
+9/9 (harness expects binaries at bundle root — layout quirk,
+noted). Arm B hardware tests are runnable now.
