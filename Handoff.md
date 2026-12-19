@@ -1670,3 +1670,24 @@ digest — byte-identical write over FNDRIVED/UDP. Audit log:
 1,400 B WRITEs, clean DETACH 12:24:56. Arm B file legs are
 complete (read >= ~140 KB/s + verified write). Remaining in
 Arm B: MEM /C figures and the FNIPXD DOOM netplay leg.
+
+Arm B DOOM leg FAILED (2026-12-19 ~12:26 AST): FNIPXD
+session hard-locked DOOM in early init (frozen after W_Init
+"shareware version.", CAD dead) — hard lock #9 overall, first
+for FNIPXD, and the first to die before connecting. Owner
+report: same boot as the FNDRIVED tests (UNMAP/UNLOAD, then
+FNIPXD, TSR-loaded banner seen); IPXSETUP reported finding
+a node and launched DOOM.
+
+Wire verdict (two independent methods agree): the full
+capture census finds .60 spoke ONLY UDP 8023<->8026
+(FNDRIVED, 1,009 pkts). UDP/213 traffic: ZERO in both
+directions, no ARP from .60. FNIPXD never transmitted;
+IPXSETUP's "found node" was therefore phantom (local
+delivery of its own search, no real peer). Suspects:
+(a) FNDRIVED's UNLOAD left ATHPKT's 0x0800 registration
+wedged so FNIPXD's sends failed silently (best-effort
+AL=0 hides it); (b) FNIPXD's TX path is broken against
+real ATHPKT and its emulator harness (fake driver, always
+succeeds) masked it. Discriminator: clean boot, FNIPXD
+first, IPXSETUP search under live wire watch.
