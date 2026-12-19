@@ -1662,3 +1662,11 @@ completed in under 30 s => at least ~140 KB/s, vs the
 ~30 KB/s qualified FNSTACK baseline (>= ~4.7x). Server log
 confirms full 1,400 B DREAD chunks to EOF, no error ops.
 Write test + FNIPXD DOOM leg still to run.
+
+Arm B write test PASS (2026-12-19 ~12:24 AST): WTEST.WAD
+landed in the GAMES workspace at full 4,196,020 B; server-side
+sha256 1d7d43be501e67d92... == the known-good DOOM1.WAD
+digest — byte-identical write over FNDRIVED/UDP. Audit log:
+1,400 B WRITEs, clean DETACH 12:24:56. Arm B file legs are
+complete (read >= ~140 KB/s + verified write). Remaining in
+Arm B: MEM /C figures and the FNIPXD DOOM netplay leg.
