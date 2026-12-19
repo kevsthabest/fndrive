@@ -1655,3 +1655,10 @@ Fresh wire capture armed for the Arm B session
 needs a ~39 KiB contiguous UMB under Option 6 — if it
 refuses, the owner's pre-decided fallback is 6 RX slots +
 2,800 B inbox.
+
+Arm B first hardware number (2026-12-19 ~12:22 AST, owner's
+stopwatch): FNDRIVED read of DOOM1.WAD (4,196,020 B) from N:
+completed in under 30 s => at least ~140 KB/s, vs the
+~30 KB/s qualified FNSTACK baseline (>= ~4.7x). Server log
+confirms full 1,400 B DREAD chunks to EOF, no error ops.
+Write test + FNIPXD DOOM leg still to run.
