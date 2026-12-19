@@ -1691,3 +1691,21 @@ AL=0 hides it); (b) FNIPXD's TX path is broken against
 real ATHPKT and its emulator harness (fake driver, always
 succeeds) masked it. Discriminator: clean boot, FNIPXD
 first, IPXSETUP search under live wire watch.
+
+Arm B DOOM leg PASS on clean boot (2026-12-19 ~12:34 AST):
+FNIPXD loaded first (no FNDRIVED in the boot) — DOOM
+netplay "very clean" per the owner. Verdict: FNIPXD is
+sound standalone; FNDRIVED's UNLOAD is convicted of leaving
+ATHPKT's 0x0800 registration wedged for the next binder
+(Arm B bug, logged against FNDRIVED's release path).
+
+CONFOUND FOUND (owner): both DOSBox confs pinned
+cycles=3000 for the whole FNIPX programme. DOOM netplay is
+lockstep — the slowest peer gates every node's frame rate —
+so historical FPS/lag characterizations (NP2 decay, 2C's
+~5 FPS in part) were measured against a throttled peer and
+are suspect as stack evidence. The hard locks are NOT
+explained by this (a slow peer cannot hard-lock the
+DynaBook). Confs now pinned cycles=10000 (backups
+.bak-cycles); owner's session at 10000 "feels much better
+on both devices". Arm A legs still untested.
