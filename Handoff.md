@@ -1643,3 +1643,15 @@ agent/fnstack/wifi-opt-arm-a (no PR). Cap raise vs ring/inbox
 shrink is the owner's/FNSTACK seat's call. Bundle fnipxd suite
 9/9 (harness expects binaries at bundle root — layout quirk,
 noted). Arm B hardware tests are runnable now.
+
+Arm A staged (2026-12-19 ~12:06 AST): link.ld UPPER cap
+0xA000 committed on agent/fnstack/wifi-opt-arm-a per the
+owner's ruling. FNUPPER.COM 34,693 B (280d4995...; UMB
+39,056 B, conventional 3,056 B) and configured FNUBENCH.COM
+(e2800c13...) are in C:\ARM_A alongside FNDRIVEW.COM and
+FNIPXNP2.COM, hashes PASS. Both arms ready back-to-back.
+Fresh wire capture armed for the Arm B session
+(capture-20261219-120615.etl). Open risk: FNUBENCH load-high
+needs a ~39 KiB contiguous UMB under Option 6 — if it
+refuses, the owner's pre-decided fallback is 6 RX slots +
+2,800 B inbox.
