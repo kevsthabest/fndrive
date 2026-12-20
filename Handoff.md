@@ -1785,3 +1785,23 @@ tick-quantized per-op pacing is the standing hypothesis,
 not yet proven). Arm A file legs are now complete:
 read 79, write 20, both hash-clean. Owed: FNIPXNP2 DOOM
 leg on the wifi-opt stack; the A/B call.
+
+Arm A DOOM leg (2026-12-20 ~00:12 AST, capture
+capture-20261220-001026): HARD LOCK — the freeze survives
+the 0.4d build. FNIPXNP2 (wifi-opt) on the fixed
+FNUBENCH 0910672c: wire shows the classic signature —
+sparse connect phase, then full-cadence flow (586 + 666
+DB pkts per 30 s, ~21 pkt/s), DynaBook transmissions stop
+mid-flow at +78.8 s with NO wind-down (last bucket is the
+fullest), DOSBox overruns 18.7 s, max DB gap 3.19 s.
+Lock #10 overall. Consequence: the foreground-STI
+hypothesis is falsified in its disciplined form too —
+this build latches the caller's IF at the boundary
+exactly as D4 intended (and just proved itself on the
+file legs), and it locked anyway. Remaining suspects
+unchanged: FNSTACK core step()/ring/ATHPKT under
+sustained UDP load, FNIPX foreground dispatch/ECB
+machinery, DOOM DPMI vs the other Option 6 residents
+(audio never cleanly excluded). Arm B's FNIPXD remains
+the only gaming path that has never locked (clean-boot
+run, not yet 15-20 min qualified).
