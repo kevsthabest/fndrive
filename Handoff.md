@@ -1758,3 +1758,17 @@ FNUBENCH 0910672c (.60 lease, peer .148) staged to
 C:\ARM_A via AGENTD with hash verification on-machine;
 broken builds preserved as FNUBENCH.BK6 / FNUPPER.BK6.
 Arm A hardware re-test is the owner's next boot.
+
+Arm A HARDWARE VERDICT (2026-12-20 ~00:02 AST): the 0.4d
+build WORKS. Owner report: "mapped and download
+completed". Server audit log (A/B server, port 8023):
+ATTACH 00:00:45 first try, zero error lines all session;
+DREAD 3,076 ops 00:01:35 -> 00:02:28 = 53 s for the
+4,196,020 B WAD = ~79 KB/s (~2.6x the 30 KB/s qualified
+baseline; Arm B's direct path was >= 140 KB/s). The D4
+boundary latch is proven on hardware: the stack that
+answered 0 of 35 ARP probes now connects first try and
+sustains a full download. WRITE leg was mid-flight at
+sampling (315 WRITEs, WTEST.WAD 431,584 B at 00:03:35);
+its hash verdict follows separately. FNIPXNP2 DOOM leg
+on the wifi-opt stack still owed.
