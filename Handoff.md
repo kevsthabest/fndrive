@@ -1805,3 +1805,15 @@ machinery, DOOM DPMI vs the other Option 6 residents
 (audio never cleanly excluded). Arm B's FNIPXD remains
 the only gaming path that has never locked (clean-boot
 run, not yet 15-20 min qualified).
+
+Arm B soak — no verdict (2026-12-20 morning): the
+capture armed 00:28 (capture-20261220-002846) ran
+circular all night unattended; its 512 MB buffer wrapped
+to the last ~97 s of wire time, which contains zero .60
+traffic. If the soak ran overnight, its wire record did
+not survive — a capture-management miss on this seat
+(circular was the wrong mode to leave running). Capture
+stopped 2026-12-20 ~07:40. Whether the soak ran, and its
+FNIPXD counters, are the owner's to report; the
+clean-boot card stands for a re-run with a fresh,
+attended capture.
