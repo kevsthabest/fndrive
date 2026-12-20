@@ -1734,3 +1734,13 @@ write; DOOM leg clean on a clean boot) with two known,
 owner-diagnosed fixable bugs (FNDRIVED pv_unload register
 preservation; FNIPXD broadcast self-delivery ordering).
 Arm A: no numbers — stack cannot receive on hardware.
+
+Arm A root cause CORRECTED (2026-12-19 night): the D4
+allow_sti nested-frame IF check in fnstack entry.S (see
+the wifi-opt-arm-a Handoff for the verified mechanism).
+This seat's ring/upcall suspicion and its "no ARP
+replies" wire claim were both wrong (parser blind spot;
+24 replies present in capture 211509). Arm A remains
+unrun, now with a concrete minimal fix proposed
+(outer_sti latch + emulate.py IF regression). The same
+D4 bug sits on fnstack preserve-if-and-telemetry (PR #2).
