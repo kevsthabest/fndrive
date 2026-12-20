@@ -1724,3 +1724,13 @@ the A/B; Arm A is not blocked on them. Arm A prep done
 13:20 AST: DOSBox relaunched fresh on the pinned
 cycles=10000 confs, capture capture-20261219-132007.etl
 armed, A/B server confirmed on 8023.
+
+Arm A verdict (2026-12-19): BLOCKED by the wifi-opt
+FNSTACK receive defect (see fnstack wifi-opt-arm-a
+Handoff for the full evidence chain). FNDRIVEW and
+FNIPXNP2 legs never ran. A/B scoreboard as it stands:
+Arm B complete (file legs >= 140 KB/s read + verified
+write; DOOM leg clean on a clean boot) with two known,
+owner-diagnosed fixable bugs (FNDRIVED pv_unload register
+preservation; FNIPXD broadcast self-delivery ordering).
+Arm A: no numbers — stack cannot receive on hardware.
