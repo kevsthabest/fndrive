@@ -1772,3 +1772,16 @@ sustains a full download. WRITE leg was mid-flight at
 sampling (315 WRITEs, WTEST.WAD 431,584 B at 00:03:35);
 its hash verdict follows separately. FNIPXNP2 DOOM leg
 on the wifi-opt stack still owed.
+
+Arm A WRITE verdict (2026-12-20 00:06 AST): WTEST.WAD
+landed complete — 4,196,020 B, sha256 1d7d43be,
+byte-identical to the source WAD. WRITE span 00:03:12 ->
+00:06:43 = 211 s = ~20 KB/s, zero errors all session.
+The owner's "upload appears slower" is real and
+quantified: download ~79 KB/s vs upload ~20 KB/s on the
+same build and session (4x asymmetry; ~68 ms per 1,400 B
+WRITE round trip, suspiciously close to one 55 ms tick —
+tick-quantized per-op pacing is the standing hypothesis,
+not yet proven). Arm A file legs are now complete:
+read 79, write 20, both hash-clean. Owed: FNIPXNP2 DOOM
+leg on the wifi-opt stack; the A/B call.
