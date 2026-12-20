@@ -1744,3 +1744,17 @@ replies" wire claim were both wrong (parser blind spot;
 unrun, now with a concrete minimal fix proposed
 (outer_sti latch + emulate.py IF regression). The same
 D4 bug sits on fnstack preserve-if-and-telemetry (PR #2).
+
+0.4d fix VERIFIED + STAGED (2026-12-19 night, FNDRIVE
+seat): wifi-opt FNUPPER rebuilt from source byte-identical
+to the FNSTACK seat's published 74139965 (34,757 B);
+preserve-if branch full emulator suite re-run PASS incl.
+"PASS D4 boundary latch"; wifi-opt --upper full suite
+still blocked by the seat-disclosed pre-existing suite
+mismatches (emulate.py:176 24 KiB assert vs the 0xA000
+cap, reproduced here) — D4 section itself verified on
+the preserve-if branch's identical fix code. Configured
+FNUBENCH 0910672c (.60 lease, peer .148) staged to
+C:\ARM_A via AGENTD with hash verification on-machine;
+broken builds preserved as FNUBENCH.BK6 / FNUPPER.BK6.
+Arm A hardware re-test is the owner's next boot.
