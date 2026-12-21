@@ -1977,3 +1977,17 @@ bridge IVT 0x73 / polling-only test). The audit's
 ferric-dos HANDOFF/audprobe citations were not readable
 from this seat — audit-sourced, flagged as such.
 Commissioning the v4 spec is the owner's call.
+
+BARE.BAT v4 STAGED + VERIFIED (2026-12-21): pulled
+byte-exact from fnipx repo commit 456573f
+(bench/bareboot/): BARE.BAT 6,635 B sha256 d6e4e5c4...
+and PICCHK.COM 114 B sha256 ac980af7... both hash-
+verified on-machine in C:\BENCH1; v3 preserved as
+BARE.BK3. Machine's C:\VSBTEST\HDPMI32I.EXE verified
+against the seat's pin (v3.24, 37,120 B, 5289ec1b...).
+v4 shape: v3 floor steps 1-13, step 14 HDPMI32I -r,
+step 15 PICCHK read (a), step 16 FNIPXDT, step 17 the
+batch itself launches DOOM (wrapper, so read (b) cannot
+be skipped), step 18 PICCHK read (b), step 19 FNIPXDT
+counter report to screen + BARE.LOG. Run waits on the
+owner's "starting" (DOSBox fresh + 12 GB capture first).
