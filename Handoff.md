@@ -2483,3 +2483,5 @@ stands; fixes (iii)/(i)/(ii) + MAIN.C:254 + the
 Ring-0 criterion are the rung.
 
 WORK ORDER DRAFTED (2026-12-21, owner request): ~/workspace/proactivity/fnipx-freeze-fix-work-order-2026-12-21.md — the driver-side fix commission: (iii) IVT 73h bridge or polling-only, (i) CLIENT_EFLAGS.IF mask, (ii) SETIF/EOI, (iv) MAIN.C:254 typo, (v) CliHandler-skip switch as the Fault #1 vehicle; verification section carries the falsified-PICCHK warning, the Ring-0 criterion, the 25-30 min v5.4 soak, and the #1/NECXWR branch rules. Awaiting the owners word on who builds.
+
+ROUTING SETTLED BY THE OWNER (2026-12-21 17:45 AST): Neon is doing the driver-side fix work from the work order. This seats role reverts to bench verification when builds land: verify hashes/provenance against the live pins (ATH5K.JLM 47c1ea79 lineage, VSBHDA.EXE 22b5185d), stage, and run the v5.4 full-flags 25-30 min soak gated on the Ring-0 A1 criterion (never V86 PICCHK).
