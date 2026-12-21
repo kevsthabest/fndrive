@@ -2110,3 +2110,27 @@ PREPFRES was perfect (BARE.LOG). FNIPX seat asked to
 identify the gate from its definitions and to spec
 v5.2 with per-gate logging (gate name + ERRORLEVEL +
 S6ALI.LOG snapshot into BARE.LOG at the stop).
+
+BARE.BAT v5.2 STAGED + VERIFIED (2026-12-21): fnipx
+repo 78ac7ce, BARE.BAT 11,866 B sha256 0ac79ed4...,
+hash-verified on-machine; v5.1 preserved as BARE.BK6.
+Diagnosis behind it: the v5.1 stop sits inside step 17
+after the VSBHDA line (VSBHDA ERRORLEVEL gate, GREP
+moved=1 gate, or ALITRACE gate — BARE.LOG cannot
+separate the last two). Cause-level: GO.BAT, the PR
+#210 launcher that qualified this stack, contains NO
+GREP check, NO ALITRACE run, NO S6CHECK /A and NO
+/FLOAD gate — those are Option 6 production-boot health
+checks v5 imported wholesale, and at least one refuses
+in the bare shell environment. v5.2: load gates named
+and logged to BARE.LOG as they pass; the three
+auxiliaries demoted to logged ADVISORIES that cannot
+stop the run (their outcomes also name v5.1's refuser
+retroactively); AUDIOFAIL logs the gate name +
+errorlevel and appends S6ALI.LOG into BARE.LOG; the
+stale-log sweep moved to block entry. Also from the
+seat's BARE.LOG read: the first PREPFRES boot died at
+ATHCONN (known intermittent, status uncaptured) before
+the perfect second boot — no PREPFRES signal either
+way. If v5.2 reaches DOOM, the audio-complex soak
+finally runs.
