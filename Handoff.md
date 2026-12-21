@@ -1888,3 +1888,16 @@ there vs /F + copied WIFI.CFG here). Status-1 meaning +
 corrected step 10 asked of the FNIPX seat; revised batch
 will be re-staged + hash-verified from the Option 6
 boot. Capture capture-20261220-225503 stopped/converted.
+
+Step-10 answer (FNIPX seat, 2026-12-20 night): ATHCONN
+status=1 = invalid command line — the spec's own error.
+BENCH1's ATHCONN.COM has no /F profile mode and no
+WIFI.CFG code (interactive prompts only); /F belongs to
+the SAWIFI ATHCONN build, and the two packages forbid
+mixing client/resident. The copied WIFI.CFG is inert
+for this build (never read). Fix: interactive ATHCONN,
+no args, exactly as PKT.BAT runs it (SSID -> channel ->
+BSSID -> passphrase, none echoing). BARE.BAT v2 (4,461 B,
+sha256 fde0009b...) reconstructed byte-exact from the
+seat's text, staged over C:\BENCH1\BARE.BAT and
+hash-verified on-machine; v1 preserved as BARE.BK1.
