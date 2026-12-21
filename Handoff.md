@@ -2213,3 +2213,18 @@ state carried into the failing run would have come
 from the Option 6 boot before it (audio stack live
 there) across warm reboots — the full-power-off cold
 test remains the discriminator, unchanged.
+
+CORRECTION (owner, 2026-12-21 15:37 AST): "I don't
+warm reboot. Every restart involved shutting down the
+device." The warm-reboot / busy-controller carryover
+suspect is WITHDRAWN — every boot in the v5.1/v5.2
+sequence was a full shutdown, so run 2's VSBHDA-MAIN
+refusal happened on a guaranteed-cold controller.
+Corrected conclusion: ALIASET's pre-route registration
+is itself INTERMITTENT across cold boots under the
+identical PREPFRES configuration (registered at 12:35,
+refused in v5.2 run 2). The pairing fix is downgraded
+to necessary-looking but not sufficient — it does not
+determine the outcome. Diagnosis (codec-ready timing?
+a settle step the GO.BAT path has? registration race?)
+goes to the FNIPX seat with the corrected facts.
