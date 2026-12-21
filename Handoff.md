@@ -1901,3 +1901,15 @@ BSSID -> passphrase, none echoing). BARE.BAT v2 (4,461 B,
 sha256 fde0009b...) reconstructed byte-exact from the
 seat's text, staged over C:\BENCH1\BARE.BAT and
 hash-verified on-machine; v1 preserved as BARE.BK1.
+
+Bare-boot attempt 2 (2026-12-20 ~23:14 AST, BARE.BAT v2):
+floor clean again through ATHPROBE; interactive ATHCONN
+exited status=7 ("retained", the hard stop) as read by
+the owner on screen (interactive output never reaches
+BARE.LOG). Attempt 1 never connected (status 1), so the
+retained state predates or brackets the attempts; an
+Option 6 boot sat in between. No wire capture for
+attempt 2 (owner ran without the re-arm step; pktmon was
+down). Meaning of "retained" + sanctioned recovery
+(release step? ATHDISC/ATHNET/ATHJOIN are in the BENCH1
+package but not in the flow) asked of the FNIPX seat.
