@@ -2512,3 +2512,21 @@ checked), then this seat stages + runs the v5.4
 soak on the ATHPKT a1= criterion.
 
 PUSHED (2026-12-21, owner "Go"): both Neon fix branches are on origin — fix/ath5k-irq11-polling-and-if-mask @ 3381968 and fix/vsbhda-eoi-race-pm0-and-nocli @ cdef7a0 (verified via gh api). LAZYDOG-side push failed on the HTTPS credential prompt from the SSH logon (same family as the Docker law); routed around it via git bundles from the worktrees into a local clone here and pushed with this VMs authenticated git. CI did NOT trigger on the pushes (repo workflows fire on the brocolli-branch/PR pattern) — compile gate still open: draft PRs or a builder env are the remaining routes.
+
+DRAFT PRs OPEN + CI (2026-12-21, owner-approved):
+PR #274 = fix/ath5k-irq11-polling-and-if-mask ->
+main; PR #275 = fix/vsbhda-eoi-race-pm0-and-nocli ->
+agent/brocolli/ali-soundfont-folder. CI triggered on
+both. ATH5K branch: Standalone Wi-Fi preview SUCCESS
++ attended recovery review SUCCESS (automatic
+foreground review still running at last check). The
+preview artifact is a full bench package built from
+the FIXED source, downloaded and hashed here:
+ATH5K.JLM 3bf95091 (new; live BENCH1 is 47c1ea79),
+ATHPKT.COM c70b966a (new, carries the a1= readout;
+live is d2ca9f7a); every other floor file matches
+the BENCH1 pins EXCEPT ATHCONN (package cd199d8c vs
+BENCH1 0b411acb) — swap ONLY the two fixed binaries
+into BENCH1, never the whole package. VSBHDA branch:
+ALi codec review checks still running; whether CI
+yields a built VSBHDA.EXE is open.
