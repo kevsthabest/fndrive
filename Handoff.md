@@ -1913,3 +1913,20 @@ attempt 2 (owner ran without the re-arm step; pktmon was
 down). Meaning of "retained" + sanctioned recovery
 (release step? ATHDISC/ATHNET/ATHJOIN are in the BENCH1
 package but not in the flow) asked of the FNIPX seat.
+
+Status 7 explained (FNIPX seat, from athconn.asm): the
+RESIDENT ATH5K.JLM retains session/DMA arena state after
+a failed connect stage (freeing live DMA arena is the
+unsafe path); the AP retains nothing. Cold boot is the
+sanctioned recovery and works — attempt 2's 7 was minted
+by its own transaction. No missing release step exists
+(ATHDISC/ATHJOIN don't clear retentions). Seed step
+exonerated (bad seed = status 1, never 7) and REMOVED in
+v3 anyway to make the connect leg PKT.BAT-verbatim. The
+missing datum is the status line's stage suffix +
+AT:A..AT:H corner checkpoints. BARE.BAT v3 (4,752 B,
+sha256 db7da940...) pulled byte-exact from fnipx repo
+commit e372589 (bench/bareboot/BARE.BAT; the chat text
+had lost 4 trailing spaces in REM lines), staged over
+C:\BENCH1\BARE.BAT, hash-verified on-machine; v2 kept as
+BARE.BK2, v1 as BARE.BK1.
