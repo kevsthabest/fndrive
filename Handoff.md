@@ -2547,3 +2547,29 @@ criterion = ATHPKT a1= (Ring-0), 25-30 min, branches
 per the work order (lock at full cadence -> Fault #1
 prime via the /FNOCLI build already in this VSBHDA;
 clean 30 min -> NECXWR last).
+
+FIX-SOAK #1 VERDICT: FAIL (2026-12-21 evening).
+Fixed builds (ATH5K 3bf95091, ATHPKT c70b966a,
+VSBHDA a9104a48) ran the v5.4 verification: audio
+load perfect; ATHPKT printed status=0 a1=85 — the
+Ring-0 criterion WORKS, physical IRQ11 unmasked
+with all fixes resident. Play: ~3 min rock-steady
+~36 pkt/s, then progressive degradation (MIDI out
+on E1M2, FPS near-unresponsive), owner exited
+cleanly at ~7 min — NO hard lock (first degraded
+run that stayed exitable); drops 306 (~4% vs 28%
+unfixed); netisr 56548 (~135/s vs ~7-10 healthy).
+Census (capture-20261221-181431): buckets steady
+1080-1100 x6, then 931/941/collapse; first >0.9 s
+DB gap at +196 s; stall clusters with the peer
+still sending into them (RX-starvation shape).
+Fixes softened/delayed the failure; phenotype
+unchanged. Next rungs in order: (1) /FNOCLI
+discriminator — switch compiled in, NOT passed
+this run; bench-only BARENC variant convicts or
+clears Fault #1. (2) (iii-a) IVT 73h bridge — the
+residual storm path survives (iii-b) structurally
+(card still asserts, HDPMI still reflects to the
+BIOS stub, PISR cleared only at 55 ms drains).
+Evidence pack: ~/workspace/proactivity/
+fnipx-freeze-fix-soak1-results-2026-12-21.md
