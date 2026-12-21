@@ -2270,3 +2270,21 @@ a clean /PM0 run would be falsely voided. Validity
 for /PM0 = S6ALI.LOG moved=1 + streaming state. Fix
 commissioned to the FNIPX seat (PM0 banner reword;
 BARE.BAT banner re-based on S6ALI.LOG likewise).
+
+STAGED v5.4 + PM0 banner fix (AGENTD stage33,
+2026-12-21, owner-approved): C:\BENCH1\BARE.BAT =
+v5.4 banner-fixed build 13,358 B sha 23ff672f
+(audio block BEFORE the Wi-Fi floor; CONNFAIL now
+logs ATHCONN's errorlevel); v5.2 preserved as
+BARE.BK7. C:\BENCH1\BAREPM0.BAT = banner-fixed build
+13,033 B sha db11596b (validity = S6ALI.LOG moved=1;
+audibility not required under /PM0); v5.3 preserved
+as BAREPM0.BK1. Both hash-verified on-machine.
+BARE.LOG baseline pulled (13,403 B). Run pending
+owner's "starting" (DOSBox + 12 GB capture arm).
+Split: audio gates all OK -> soak proceeds, freeze
+ladder live; VSBHDA-MAIN refusal under the quiet
+arrangement -> correlation dies, next step is a
+Brocolli-side ALIASET registration instrument;
+lock in play -> BAREPM0 next boot; clean 25-30 min
+-> audio complex cleared, NECXWR by elimination.
