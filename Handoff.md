@@ -2530,3 +2530,20 @@ BENCH1 0b411acb) — swap ONLY the two fixed binaries
 into BENCH1, never the whole package. VSBHDA branch:
 ALi codec review checks still running; whether CI
 yields a built VSBHDA.EXE is open.
+
+STAGED — FIX BINARIES LIVE (AGENTD stage36,
+2026-12-21, owner-approved; session dropped mid-run,
+recheck confirmed completion server-side): swap-only,
+backups first, all hash-verified on-machine:
+C:\BENCH1\ATH5K.JLM = 3bf95091 (fixed; old kept as
+ATH5K.BK1 = 47c1ea79), C:\BENCH1\ATHPKT.COM =
+c70b966a (fixed, a1= readout; old ATHPKT.BK1 =
+d2ca9f7a), C:\ALILIVE\VSBHDA.EXE = a9104a48 (fixed,
+provenance cdef7a0/d141496; old VSBHDA.BK1 =
+22b5185d). Nothing else touched — BENCH1 floor and
+ALILIVE paired files remain the live set. The v5.4
+verification soak is armed-ready: BARE.BAT 7f8cee90,
+criterion = ATHPKT a1= (Ring-0), 25-30 min, branches
+per the work order (lock at full cadence -> Fault #1
+prime via the /FNOCLI build already in this VSBHDA;
+clean 30 min -> NECXWR last).
