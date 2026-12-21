@@ -2090,3 +2090,23 @@ soak proceeds; identical step-17 refusal -> pairing
 exonerated, order convicted, v5.2 reorders the block
 ahead of the floor; floor-side gate failure -> a
 PREPFRES-floor finding of its own.
+
+V5.1 RESULT — CORRECTED BY THE MACHINE'S OWN LOG
+(2026-12-21): the batch stopped at an audio load gate
+again, BUT S6ALI.LOG (mtime 2026-12-21 12:35:42, the
+v5.1 run's own write — not overwritten by the later
+Option 6 boot) proves VSBHDA SUCCEEDED this time:
+"Found sound card: Ferric ALi M5451", ALIPAIR slot
+0/1/2 map-enter/return, OPL3 + SB emulation up,
+"ALIKICK: ... moved=1", ALIMIDI ready. THE PREPFRES
+PAIRING FIX WORKED — the v5 three-line error text did
+not repeat. The stop is at a DOWNSTREAM sub-gate
+(ALITRACE.COM gate, the /FLOAD step, or S6CHECK /A);
+BARE.LOG does not name which — an instrumentation gap
+in the batch. The owner's "same errors" report was the
+repeated STOPPED banner; the error identity is
+corrected here on the log's evidence. Floor on
+PREPFRES was perfect (BARE.LOG). FNIPX seat asked to
+identify the gate from its definitions and to spec
+v5.2 with per-gate logging (gate name + ERRORLEVEL +
+S6ALI.LOG snapshot into BARE.LOG at the stop).
