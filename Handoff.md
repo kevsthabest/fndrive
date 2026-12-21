@@ -2481,3 +2481,5 @@ to the BIOS stub stores 0x8D into vpic.Mask[1] at
 VIRQ.C:54. Verdict unchanged: Fault #2 livelock
 stands; fixes (iii)/(i)/(ii) + MAIN.C:254 + the
 Ring-0 criterion are the rung.
+
+WORK ORDER DRAFTED (2026-12-21, owner request): ~/workspace/proactivity/fnipx-freeze-fix-work-order-2026-12-21.md — the driver-side fix commission: (iii) IVT 73h bridge or polling-only, (i) CLIENT_EFLAGS.IF mask, (ii) SETIF/EOI, (iv) MAIN.C:254 typo, (v) CliHandler-skip switch as the Fault #1 vehicle; verification section carries the falsified-PICCHK warning, the Ring-0 criterion, the 25-30 min v5.4 soak, and the #1/NECXWR branch rules. Awaiting the owners word on who builds.
