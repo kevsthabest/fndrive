@@ -2288,3 +2288,32 @@ arrangement -> correlation dies, next step is a
 Brocolli-side ALIASET registration instrument;
 lock in play -> BAREPM0 next boot; clean 25-30 min
 -> audio complex cleared, NECXWR by elimination.
+
+v5.4 RUN (2026-12-21 15:57-16:11 AST): AUDIO LOADED
+under the quiet arrangement (order fix WORKS for the
+load; MIDI played). In play the machine DEGRADED
+progressively instead of locking: MIDI starved to
+silence, framerate sub-1 FPS, owner exited DOOM
+cleanly through the wrapper. Counters preserved:
+rx=14126 tx=10277 rx_drops=5532 (28% — healthy is
+0.4%) tx_retries=0 tx_fails=0 netisr=24752.
+PICCHK (b): A1=8D — IRQ11 MASKED at exit (v4 no-audio
+run read 85h at both ends). PICCHK (a) is in BARE.LOG,
+pull pending an Option 6 boot. Capture
+20261221-155804 stopped + conversion launched; wire
+census of the decay still owed. READING: the audio
+complex is convicted of the in-play strangle; in the
+bare environment it degraded rather than wedged.
+
+BAREPM0 RUN (2026-12-21 ~16:14 AST): VOID as a
+discriminator — VSBHDA died at LOAD with Exception 0D
+(GPF) under /PM0, S6ALI.LOG first line an ALIFONT
+config note ("/FALIVE needs hardware MIDI, RM+PM base
+220h, no /FSALT"), then the HDPMI register dump
+(EAX=00000009 EIP=00126620 CS=00AF EFL=00010246
+LPMS=0087(01) RMS=CE2E:0200 CR2=00000167). Not the
+verb-5 refusal — a crash in the /PM0 init path, a
+path Option 6 never exercises. Fault #1 is neither
+convicted nor cleared. BARE.LOG holds the gate +
+snapshot; pull pending Option 6. Discriminator
+vehicle is the FNIPX seat's call (routed).
