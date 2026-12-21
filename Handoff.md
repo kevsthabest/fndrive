@@ -1839,3 +1839,22 @@ machinery, Option 6 residents incl. audio). (2) FNIPXD's
 20-min qualification FAILS at 12.5 min. (3) Sharpest
 remaining discriminator: FNIPXD in a bare boot
 (ATHPKT + FNIPXD + DOOM, no Option 6 residents).
+
+Lock #11 triage (external audit, 2026-12-20 night) —
+ACCEPTED with one amendment. The audit's two-bucket
+split (Option 6 residents vs the bare JemmEx/ATH5K/
+DOS4GW floor) and its bare-boot decision tree stand;
+this seat spot-verified its ATH5K claims firsthand
+against ferric-drivers (trigger_nf_cal lib.rs:425,
+_irq11_hookproc ath_jlm.asm:1010, VMM_SIMULATE_FAR_CALL
+:1137). Its lib.rs:435 note is right: a soft link drop
+would not wedge CAD — #11 is a hard CPU/Ring-0/DPMI/IRQ
+wedge. FNIPXDT.COM confirmed staged in C:\ARM_B
+(19,330 B, telemetry build). AMENDMENT to its tip 3:
+do NOT IP-filter the soak capture — filtered captures
+missed traffic classes twice in this programme (both
+filter script pairs are on the do-not-use list). Keep
+the capture unfiltered and raise the circular size to
+12 GB instead (13 min unfiltered = 3.77 GB, so 30 min
+~= 8.7 GB fits; disk has room). Bare-boot construction
+route is the owner's call.
