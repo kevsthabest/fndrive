@@ -2177,3 +2177,28 @@ locks, fresh Option 2 boot + BAREPM0 separates Fault
 #1 (/PM machinery, CliHandler prime) from Faults
 #2/#3 (shared IRQ 11 family). Either batch's
 advisories answer the v5.1 auxiliary question.
+
+V5.2 RUNS VERIFIED FROM BARE.LOG (2026-12-21, owner
+asked for log verification): the v5.2 instrumentation
+worked exactly as designed — gates are named and the
+run's own S6ALI.LOG is snapshotted in BARE.LOG. Last
+two sections: (1) a run died at ATHCONN (the known
+intermittent connect failure; its status line lives
+only on screen — a residual instrumentation gap);
+(2) the latest run: floor perfect, audio gates
+PREFLIGHT/ALIASET/QPIEMU/HDPMI/BLASTER all OK, then
+"AUDIO GATE FAILED: VSBHDA-MAIN errorlevel=1" with
+S6ALI.LOG = the ORIGINAL refusal text ("pre-routed
+ALi audio unavailable / no soundcard found / VSBHDA
+not installed"). CONCLUSION: the pre-route refusal is
+INTERMITTENT — the PREPFRES pairing made it register
+in the 12:35 v5.1 run and fail again here with the
+same configuration. Leading suspect: controller state
+carried across a non-full-power-off reboot (the
+ALINAT rule: a busy controller refuses and VSBHDA
+does not reset it) — the owner's cancel-and-reboot
+between runs is exactly that transition. Clean test:
+full power-off, cold boot, one BARE run — a pass
+convicts state carryover; a refusal on a guaranteed-
+cold controller convicts ALIASET's registration
+itself. FNIPX seat notified with the gate identity.
