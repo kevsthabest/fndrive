@@ -2052,3 +2052,17 @@ sensitive, v5.1 moves the audio block ahead of the
 floor. Run had no capture/peer armed (owner ran without
 the "starting" signal); nothing lost — the stop came
 before FNIPXDT/DOOM.
+
+S6ALI.LOG CONTENT (owner photo, 2026-12-21): the gate
+identity is VSBHDA itself — "ALINATIVE: pre-routed ALi
+audio unavailable / Error: no soundcard found / Error:
+VSBHDA not installed." ALIASET.JLM reported loaded via
+JLOAD, but its pre-route did not register for
+VSBHDA /FALINATIVE. Environmental deltas vs Option 6:
+(a) the audio block ran AFTER the Wi-Fi floor (ATH5K
+resident, link associated) — Option 6 loads audio
+before networking; (b) the Ferric core (FD01) is absent
+in the bare boot by design (PWRCTL noted it on screen).
+Sent to the FNIPX seat for the v5.1 call (reorder the
+block ahead of the floor, or name ALIASET's missing
+precondition from source).
