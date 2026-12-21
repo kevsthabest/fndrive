@@ -2161,3 +2161,19 @@ The v4 hitches (no VSBHDA) are NOT explained by this
 audit and stay their own thread. Ladder: v5.2 (staged)
 is step 1; /PM0 is the pre-named step 2 separating
 Fault #1 from Faults #2/#3 with one flag, no rebuild.
+
+BAREPM0.BAT (v5.3) STAGED + VERIFIED (2026-12-21):
+fnipx repo cf5beb9, bench/bareboot/BARE-PM0.BAT,
+12,755 B sha256 5406b245..., staged as
+C:\BENCH1\BAREPM0.BAT, hash-verified on-machine;
+C:\BENCH1\BARE.BAT confirmed still v5.2 (0ac79ed4...).
+Diff vs v5.2 proven by the seat: identity/header,
+BAREPM0 run markers in BARE.LOG, and ONE functional
+change — the VSBHDA main line gains /PM0 (skips the
+CliHandler install + PM port traps; IRQ 11 ISR, ALi
+DMA, QPIEMU keep running; /RM at default). Run
+sequence now: BARE (v5.2, full flags) first; if it
+locks, fresh Option 2 boot + BAREPM0 separates Fault
+#1 (/PM machinery, CliHandler prime) from Faults
+#2/#3 (shared IRQ 11 family). Either batch's
+advisories answer the v5.1 auxiliary question.
