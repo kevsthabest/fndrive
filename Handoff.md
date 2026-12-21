@@ -2228,3 +2228,45 @@ to necessary-looking but not sufficient — it does not
 determine the outcome. Diagnosis (codec-ready timing?
 a settle step the GO.BAT path has? registration race?)
 goes to the FNIPX seat with the corrected facts.
+
+REVIEW TRIAGE — FOUR ITEMS, VERIFIED (2026-12-21,
+external review of 45b0547/1f2ab4c/78ac7ce/cf5beb9;
+this seat verified what it could firsthand):
+(1) PROVENANCE CORRECTED: the aca6d65 claim that
+build.sh proves the shipped VSBHDA.EXE is unmodified
+upstream was an OVER-CLAIM — build.sh builds the
+ALIDET.DRV variant; the live binary is the /FALINATIVE
+patched lineage (PRs #199-#278). Fault #1 instead
+rests on DIRECT BINARY SCANS run by this seat today:
+the CliHandler opcode pattern (66 81 7E FD 9C 58) is
+present in the ALIRESET mirror at 0xe59a AND in the
+DynaBook's live C:\ALILIVE\VSBHDA.EXE (132,608 B) at
+0x14f9a; refusal string at 0x15649 / 0x1de05
+respectively. Fault #1 is confirmed in the exact
+binary Option 6 runs — no caveat left.
+(2) TX COUNTER CLAIM RETRACTED: stat_tx_pkts is a
+16-bit dw (fnipxd/src/fnipxd.asm:115, inc at :1438).
+The v4 readout 1,158 = one wrap + 1,158 = 66,694
+sends = ~34.7 pkt/s over 32 min — the wire's ~35
+pkt/s. Counter and wire AGREE. This seat's "under-
+counts under HDPMI / instrument defect" conclusion
+was wrong; the defect flag sent to the FNIPX seat is
+formally withdrawn in a companion message.
+(3) REFUSAL DIAGNOSIS SHARPENED (review's disassembly
+of the ALIRESET binary, offsets spot-verified above):
+ALIASET DID register FD0D — identity (0x0101/FD0D/
+"AL"/"LH") and verb 0 (==4) pass before the refusal;
+the ONLY branch printing "pre-routed ALi audio
+unavailable" is FD0D verb 5 (pre-route READINESS)
+returning nonzero/!=1, called from PM32 with live
+AR2413 IRQ 11 traffic already up. "Registration
+intermittent" is superseded by "verb-5 readiness
+intermittent, ATH5K-live being the untested variable"
+— which is what v5.4 (audio before the floor) tests.
+(4) PM0 VALIDITY TRAP ACCEPTED: BARE-PM0.BAT copied
+v5.2's "audible or void" banner, but /PM0 disables
+the PM port traps, so PM32 DOOM is silent by design —
+a clean /PM0 run would be falsely voided. Validity
+for /PM0 = S6ALI.LOG moved=1 + streaming state. Fix
+commissioned to the FNIPX seat (PM0 banner reword;
+BARE.BAT banner re-based on S6ALI.LOG likewise).
