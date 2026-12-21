@@ -2016,3 +2016,23 @@ the rx counter is consistent with the wire). Remaining
 live suspects: the VSBHDA+QPIEMU+ALIASET audio complex
 (prime) vs NECXWR.JLM. Next split: bare + HDPMI + the
 audio complex, NECXWR still absent — owner's call.
+
+BARE.BAT v5 STAGED + VERIFIED (2026-12-21): pulled
+byte-exact from fnipx repo commit 4899848: BARE.BAT
+8,657 B sha256 62b0f7dc..., hash-verified on-machine in
+C:\BENCH1; v4 preserved as BARE.BK4. All eight verify-
+only pins PASS against the live machine files
+(ALIASET.JLM, QPIEMU.DLL, VSBHDA.EXE, ALITRACE.COM,
+SC55.SF2, S6CHECK.COM, JLOAD.EXE, HDPMI32I.EXE). The
+audio block is Option 6's STANDALONE load lines
+verbatim (ALIASET -> QPIEMU -> HDPMI32I -r -> BLASTER
+verify -> VSBHDA /FALITRACE /FALINATIVE /FALIMIDI
+/FALIVE ... -> ALITRACE -> /FLOAD SC55 -> S6CHECK /A),
+placed at v4's HDPMI slot AFTER the proven floor —
+disclosed deviation: Option 6 loads audio before its
+Wi-Fi floor; v5 keeps the floor as control and varies
+only the complex's presence; resident set at play time
+is identical. PICCHK (a) step 19 after the full stack,
+(b) step 22 after exit. Validity condition: DOOM sound
+ON and audible (Option 6 config), else the run is void.
+Run waits on the owner's "starting."
