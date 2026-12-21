@@ -2446,3 +2446,16 @@ This seat's part, owned: read (a) was called
 "decisive" and a conviction was load-anchored on a
 shadow register; the MIDI-played contradiction was
 in evidence already held and was missed here.
+
+RE-STAGED (AGENTD stage35, 2026-12-21, owner-
+approved): C:\BENCH1\BARE.BAT = PICCHK-text-corrected
+build 13,840 B sha 7f8cee90 (fnipx c316364; reads
+now state the VPIC-shadow scope, no verdict rests on
+them as physical mask state); previous build kept as
+BARE.BK8. C:\BENCH1\BAREPM0.BAT = corrected build
+13,515 B sha 4c58e30e; previous kept as BAREPM0.BK2.
+Both hash-verified on-machine. The bench now carries
+no batch asserting "PICCHK 85h = pass". Awaiting the
+fix builds (iii)/(i)/(ii) from the driver side; the
+verification batch gets specced against the
+replacement criterion (Ring-0 read or shadow fix).
