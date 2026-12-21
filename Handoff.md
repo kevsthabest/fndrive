@@ -2362,3 +2362,29 @@ full-flags v5.4 re-run as the verification (staged,
 23ff672f). (4) If the strangle persists with the
 mask fixed, Fault #1 goes prime and the vehicle is
 /PM0 minus /FALIVE, specced then.
+
+ASK 1 RULED BY THE FNIPX SEAT (commit 3c92cf1,
+from the pinned binaries): ALIASET.JLM CLEARED as
+the mask writer (only READS A1h — route-verification
+sampling at file 0x1726/0x1E4B + ELCR; no out-to-A1h
+encoding in the module). QPIEMU.DLL CLEARED (2,560 B,
+no PIC-port code at all). The masker is VSBHDA.EXE's
+own VIRQ/trap layer at install/start — the only one
+of the three that writes PIC mask state (trampoline
+at file 0x14C00: physical master-mask restore, INT
+31h AX=0901h, DX-addressed slave write nearby). Two
+sub-paths, not separable from the binaries: (i) it
+programs the physical slave mask from its virtual
+mask image on the install/start path (the strip-
+bit-3 rule covers game-originated trapped writes,
+not this path), or (ii) it leaves standing a mask
+set by the BIOS IVT 0x73 stub reflection when the
+fresh engine's first IRQ 11s arrived before the PM
+hook was fully armed. Fix surface: audit family #3
+(SETIF/EOI + mask handling) + the IVT 0x73 bridge
+for sub-path (ii); first look = the VIRQ layer's
+install-time mask image. Seat also extended the
+record: a SECOND 8D/8D pair exists in BARE.LOG (the
+v5.2-order completed run, rx=1 — mask at read (a)
+there too): the mask is a load event in BOTH orders,
+v4's 85/85 the control.
