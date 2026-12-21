@@ -2036,3 +2036,19 @@ is identical. PICCHK (a) step 19 after the full stack,
 (b) step 22 after exit. Validity condition: DOOM sound
 ON and audible (Option 6 config), else the run is void.
 Run waits on the owner's "starting."
+
+BARE.BAT v5 FIRST RUN — LOAD FINDING, NOT A VERDICT
+(2026-12-21, owner photo): floor perfect (ATHCONN
+status=0 first try; PWRCTL noted FERRIC.JLM not loaded,
+expected in the bare boot), ALIASET.JLM + QPIEMU.DLL
+loaded, HDPMI32I -r resident, then step 17 VSBHDA
+FAILED one of Option 6's own load gates and the batch
+stopped at C:\ALILIVE per spec. Which gate is in
+C:\ALILIVE\S6ALI.LOG + BARE.LOG — pull via AGENTD on
+the next Option 6 boot. Leading question for the log:
+order-dependence (v5 loads audio after the Wi-Fi floor;
+Option 6 loads it before) — if the gate is order-
+sensitive, v5.1 moves the audio block ahead of the
+floor. Run had no capture/peer armed (owner ran without
+the "starting" signal); nothing lost — the stop came
+before FNIPXDT/DOOM.
