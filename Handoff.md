@@ -2459,3 +2459,25 @@ no batch asserting "PICCHK 85h = pass". Awaiting the
 fix builds (iii)/(i)/(ii) from the driver side; the
 verification batch gets specced against the
 replacement criterion (Ring-0 read or shadow fix).
+
+DELTA REVIEW CLOSES QUESTION 2 (2026-12-21, verified
+firsthand here at d141496): both sub-paths of the
+seat's mask attribution are REFUTED from source.
+The 0x14C00 trampoline is STACKISR.ASM:85-92 — the
+/CF4 CF_MASKPIT master-PIC PIT restore (CONFIG.H:76;
+touches port 21h only, inactive unless /CF4). The
+install sequence (MAIN.C :544 VPIC_Init -> :591
+SNDISR_Init hooks PM32 INT 73h -> :597 port traps
+armed -> :607 PIC_UnmaskIRQ -> :608 AU_start) only
+reads A1 and then CLEARS bit 3; hook + strip are
+armed before IRQ 11 is unmasked or DMA starts.
+Nobody writes a physical A1 mask at install, ever.
+Interleaved V86 PICCHK is USELESS post-VSBHDA
+(trapped reads return the shadow) — no boot will be
+spent on it; the verification instrument is a Ring-0
+A1 read (ATH5K-side). The v5.2 floor-first shadow
+8D is also explained: the first Fault-#2 fall-through
+to the BIOS stub stores 0x8D into vpic.Mask[1] at
+VIRQ.C:54. Verdict unchanged: Fault #2 livelock
+stands; fixes (iii)/(i)/(ii) + MAIN.C:254 + the
+Ring-0 criterion are the rung.
