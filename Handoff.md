@@ -2485,3 +2485,28 @@ Ring-0 criterion are the rung.
 WORK ORDER DRAFTED (2026-12-21, owner request): ~/workspace/proactivity/fnipx-freeze-fix-work-order-2026-12-21.md — the driver-side fix commission: (iii) IVT 73h bridge or polling-only, (i) CLIENT_EFLAGS.IF mask, (ii) SETIF/EOI, (iv) MAIN.C:254 typo, (v) CliHandler-skip switch as the Fault #1 vehicle; verification section carries the falsified-PICCHK warning, the Ring-0 criterion, the 25-30 min v5.4 soak, and the #1/NECXWR branch rules. Awaiting the owners word on who builds.
 
 ROUTING SETTLED BY THE OWNER (2026-12-21 17:45 AST): Neon is doing the driver-side fix work from the work order. This seats role reverts to bench verification when builds land: verify hashes/provenance against the live pins (ATH5K.JLM 47c1ea79 lineage, VSBHDA.EXE 22b5185d), stage, and run the v5.4 full-flags 25-30 min soak gated on the Ring-0 A1 criterion (never V86 PICCHK).
+
+FIX BRANCHES DELIVERED BY NEON (2026-12-21, source-
+only, local worktrees on LAZYDOG, NOT pushed, NOT
+compiled): (1) ferric-drivers fix/ath5k-irq11-
+polling-and-if-mask @ 3381968 (base main a27933c):
+Fix (i) IF mask in _net_drain_upcalls, Fix (iii-b)
+polling-only (IRQ11 hook skipped, set_irq_rx false),
+S4 Ring-0 A1 via ATHPKT verb 0x2c ("a1=XX").
+(2) fix/vsbhda-eoi-race-pm0-and-nocli @ cdef7a0
+(base ali-soundfont-folder 57cd4db — the intake's
+open base question, answered by the builder):
+patch_guarded_loader.py gains Fix (ii) surgical
+pre-EOI, Fix (iv) MAIN.C:254 gvars.pm, Fix (v)
+/FNOCLI, behind SHA-256 preimage guards.
+THIS SEAT VERIFIED FIRSTHAND: branch files pulled
+from the worktrees and read here — all five items
+present at the cited lines (ath_jlm.asm:1111,
+lib.rs set_irq_rx(false), athpkt.asm msg_a1,
+patcher :816/:810/:912); AND scripts/test_athpkt.py
+run here (pinned NASM 2.16.03 + unicorn venv):
+9/9 PASS — closing the builder's "not verified"
+item for that suite. REMAINING GATES: push (owner
+call), compile (CI or builder env; hashes then
+checked), then this seat stages + runs the v5.4
+soak on the ATHPKT a1= criterion.
