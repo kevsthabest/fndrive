@@ -1876,3 +1876,15 @@ launched them died (owner's latency call, confirmed).
 Capture for the run: unfiltered, 12 GB circular
 (capstart-soak12.ps1). Run card issued; arming on the
 owner's word.
+
+Bare-boot attempt 1 (2026-12-20 ~22:55 AST): BARE.BAT
+stopped at step 10 — ATHCONN status=1 (NOT the status-7
+hard stop). BARE.LOG: FD01CHK resident=0, FRES/CARDBUS/
+ATH5K loaded, ATHMEM arena=0, CBSTART status=0,
+ATHPROBE status=0, seed gate passed. The floor is
+healthy; the failure sits exactly at the one deviation
+from BENCH1's proven PKT.BAT flow (interactive ATHCONN
+there vs /F + copied WIFI.CFG here). Status-1 meaning +
+corrected step 10 asked of the FNIPX seat; revised batch
+will be re-staged + hash-verified from the Option 6
+boot. Capture capture-20261220-225503 stopped/converted.
