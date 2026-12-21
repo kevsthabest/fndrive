@@ -2134,3 +2134,30 @@ ATHCONN (known intermittent, status uncaptured) before
 the perfect second boot — no PREPFRES signal either
 way. If v5.2 reaches DOOM, the audio-complex soak
 finally runs.
+
+UPSTREAM AUDIT TRIAGE (2026-12-21, this seat verified
+firsthand): YES — the VSBHDA-activated faults fit the
+entire lock record. Verified here in upstream source:
+PTRAP.C installs _hdpmi_CliHandler when bPM (MAIN.C
+defaults /PM=true; Option 6's flags pass no /PM, so it
+IS installed) and STACKIO.ASM's handler turns DOOM's
+pushfd;pop eax;cli (589Ch) into INT 31h AX=0901h (STI)
+— Fault #1 real. CONFIG.H SETIF=1 — Fault #3's premise
+real. VIRQ.C strips the sound IRQ's bit on 0xA1 writes
+("refuse to mask") — Fault #2's VPIC element real.
+DECISIVE on the audit's own caveat: ferric-drivers
+drivers/vsbhda/build.sh + README build the shipped
+VSBHDA.EXE from upstream PINNED AT d141496 (the exact
+audited commit), copied pristine; the only Ferric
+addition is ALI5451.DRV. The trap/ISR machinery is
+unmodified upstream — Faults #1-#4 are in the shipped
+binary. Fit: all faults are VSBHDA-necessary (every
+lock had it resident; no VSBHDA-free run ever locked),
+sound-config-independent (matches the Dec 17 sound-off
+lock), and stack-independent (FNSTACK + FNIPXD locks).
+Fault #5 (exception print into Mode X, ?FORCETEXTMODE
+=0) explains the screen-lines + dead CAD presentation.
+The v4 hitches (no VSBHDA) are NOT explained by this
+audit and stay their own thread. Ladder: v5.2 (staged)
+is step 1; /PM0 is the pre-named step 2 separating
+Fault #1 from Faults #2/#3 with one flag, no rebuild.
