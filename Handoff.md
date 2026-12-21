@@ -1817,3 +1817,25 @@ stopped 2026-12-20 ~07:40. Whether the soak ran, and its
 FNIPXD counters, are the owner's to report; the
 clean-boot card stands for a re-run with a fresh,
 attended capture.
+
+Arm B soak (2026-12-20 22:13-22:26 AST, capture
+capture-20261220-221239): FNIPXD HARD LOCK at +747.5 s
+of wire time (12 min 27 s) — LOCK #11, and the FIRST
+FNIPXD lock. Run config: clean Option 6 boot, FNIPXD
+alone on ATHPKT, local address .202 (owner's choice;
+peer accepted, code path identical), DOSBox peer fresh
+(22:12, cycles 10000). Wire: DB->LD 24,552 pkts,
+LD->DB 14,932; after connect, ~35 pkt/s sustained for
+23 straight 30 s buckets — the steadiest, fastest
+cadence of the programme, NO decay — then DB stops
+mid-flow at full rate, DOSBox overruns 13.7 s. Max DB
+gap 3.49 s. Counters unobtainable (hard freeze).
+Consequences: (1) the freeze is NOT FNSTACK-specific —
+FNIPXD shares nothing above ATHPKT with FNSTACK and
+locked with the identical signature; suspects collapse
+to the shared layers (ATHPKT/card, DPMI/DOOM NetISR
+machinery, Option 6 residents incl. audio). (2) FNIPXD's
+"never locked" status was a duration artifact; the
+20-min qualification FAILS at 12.5 min. (3) Sharpest
+remaining discriminator: FNIPXD in a bare boot
+(ATHPKT + FNIPXD + DOOM, no Option 6 residents).
