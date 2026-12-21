@@ -2573,3 +2573,5 @@ residual storm path survives (iii-b) structurally
 BIOS stub, PISR cleared only at 55 ms drains).
 Evidence pack: ~/workspace/proactivity/
 fnipx-freeze-fix-soak1-results-2026-12-21.md
+
+BARENC STAGED (AGENTD stage38, 2026-12-21, owner-approved): C:\BENCH1\BARENC.BAT = c05b1f2f (13,848 B; BARE.BAT + /FNOCLI on the VSBHDA line only), hash-verified on-machine; BARE.BAT confirmed untouched (7f8cee90). The /FNOCLI discriminator is armed-ready. (Context: PRs #274/#275 were merged in the owners ferric-drivers cleanup sweep this evening — the fix code is now in main / ali-soundfont-folder; the staged binaries are unchanged.)
