@@ -1952,3 +1952,28 @@ advancing). The 12 GB etl is retained UNCONVERTED
 (pktmon stop only — its pcapng would be ~27 GB, over
 disk headroom); census of the tail is pending a space
 decision. BARE.LOG pull pending the next Option 6 boot.
+
+Post-verdict triage (external audit, 2026-12-21): VBE.JLM
+and PMU.JLM cleared from source (no IRQ/timer hooks —
+synchronous INT 2Fh 1684h dispatchers; spot-verified
+here: no VMM_HOOK installs in their asm, VBE carries the
+1684h dispatch). Live suspects = THREE: (1) HDPMI32I.EXE
+-r, (2) VSBHDA+QPIEMU+ALIASET (shared IRQ 11 + INT 73h
+hook + port traps), (3) NECXWR.JLM (OHCI on IRQ 11).
+Next split: bare + HDPMI32I.EXE -r alone. CRITICAL
+caveat for that run's validity: under HDPMI32i an
+unhooked PM32 IRQ 11 can reflect to the real-mode IVT
+0x73 BIOS stub, which MASKS IRQ 11 on slave PIC port
+0xA1 bit 3 — ATH5K would silently fall back to 18.2 Hz
+timer polling and a "survives" verdict would be hollow.
+ath_jlm hook install verified here (VMM_HOOK_V86_INT_
+CHAIN on IRQ11_VECTOR, ath_jlm.asm ~:848). The run MUST
+record port 0xA1 bit 3 before DOOM and after exit:
+unmasked+survives clears HDPMI32i (next: audio complex
+vs NECXWR); masked+survives itself proves the PM32 IRQ
+11 bypass; locks convict HDPMI32i<->ATH5K (fixes live in
+ATH5K: mask CLIENT_EFLAGS.IF in _net_drain_upcalls, or
+bridge IVT 0x73 / polling-only test). The audit's
+ferric-dos HANDOFF/audprobe citations were not readable
+from this seat — audit-sourced, flagged as such.
+Commissioning the v4 spec is the owner's call.
