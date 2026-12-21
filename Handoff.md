@@ -2341,3 +2341,24 @@ load (VSBHDA install? QPIEMU trap emulation?
 ALIASET?), (2) the /PM0 vehicle ruling. Wire census
 of capture-20261221-155804 still owed (conversion
 status unconfirmed at pull time).
+
+FNIPX SEAT RULING (commit ba0f699, 2026-12-21):
+(1) /PM0 as specced is RETIRED — structurally
+self-defeating: the crash was inside the main
+invocation's ALIFONT init (it demands "RM+PM base
+220h"; /PM0 removes the PM side that requirement
+names; the FF 1D fault is consistent with an entry
+the skipped PM install would have filled — that
+step labelled inference by the seat). Do not re-run.
+(2) No replacement batch: the discriminator's
+question was answered from the other side — PICCHK
+convicted Faults #2/#3 on machine evidence (now
+load-anchored: read (a) 8D before DOOM).
+(3) Next rung = the audit's three fixes (mask
+CLIENT_EFLAGS.IF in _net_drain_upcalls; SETIF=0 /
+mask IF before EOI; IVT 0x73 bridge or ATH5K
+polling-only) on the ATH5K/VSBHDA side, then a
+full-flags v5.4 re-run as the verification (staged,
+23ff672f). (4) If the strangle persists with the
+mask fixed, Fault #1 goes prime and the vehicle is
+/PM0 minus /FALIVE, specced then.
