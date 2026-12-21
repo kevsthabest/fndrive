@@ -2066,3 +2066,27 @@ in the bare boot by design (PWRCTL noted it on screen).
 Sent to the FNIPX seat for the v5.1 call (reorder the
 block ahead of the floor, or name ALIASET's missing
 precondition from source).
+
+V5.1 DIAGNOSIS + STAGED (2026-12-21): the missing
+predecessor was the FRES PAIRING, not the FD01 core
+(refuted: ALILIVE GO.BAT runs the native stack on the
+bare profile core-free) and not yet order (deferred,
+one variable at a time). ALIASET registers its FD0D
+pre-route against the FRES build it is paired with;
+v5 paired ALILIVE's ALIASET with BENCH1's FRES
+(783ef9be — a build no audio run has ever paired), so
+the pre-route never materialized despite JLOAD success
+(JLOAD success = module load, not provider
+registration). Six distinct FRES.JLM builds are on
+record — the filename is not a build. v5.1 (fnipx repo
+32aae30; BARE.BAT 9,616 B sha256 3fff69f6...) changes
+ONE line: step 2 loads C:\NECX144\PREPFRES.JLM
+(990ae941..., dual-qualified: Option 6's SAWIFI floor
+and its ALIASET both run after PREPFRES). STAGED +
+VERIFIED here: PREPFRES pin PASS on-machine, BARE.BAT
+v5.1 hash-verified in C:\BENCH1, v5 preserved as
+BARE.BK5. Split: audio gates pass -> pairing convicted,
+soak proceeds; identical step-17 refusal -> pairing
+exonerated, order convicted, v5.2 reorders the block
+ahead of the floor; floor-side gate failure -> a
+PREPFRES-floor finding of its own.
