@@ -2202,3 +2202,14 @@ full power-off, cold boot, one BARE run — a pass
 convicts state carryover; a refusal on a guaranteed-
 cold controller convicts ALIASET's registration
 itself. FNIPX seat notified with the gate identity.
+
+Owner's read on the ATHCONN-failed run (2026-12-21):
+most likely a wrong SSID/passkey at ATHCONN's hidden
+prompts — the input never echoes, so a typo is
+invisible until the connect fails. Accepted as the
+probable cause; that run never reached the audio
+block. Consequence for the VSBHDA-MAIN refusal: the
+state carried into the failing run would have come
+from the Option 6 boot before it (audio stack live
+there) across warm reboots — the full-power-off cold
+test remains the discriminator, unchanged.
