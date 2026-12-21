@@ -2388,3 +2388,61 @@ record: a SECOND 8D/8D pair exists in BARE.LOG (the
 v5.2-order completed run, rx=1 — mask at read (a)
 there too): the mask is a load event in BOTH orders,
 v4's 85/85 the control.
+
+CRITICAL CORRECTION (external review, verified
+firsthand by this seat against upstream VSBHDA
+d141496 source, 2026-12-21): PICCHK's A1=8D in every
+audio run is VSBHDA's VIRTUAL SHADOW, not the
+physical slave PIC. PICCHK runs in V86; its in-A1h
+is trapped to VPIC_Read, which returns vpic.Mask[1]
+(VIRQ.C:117 — never hardware). VPIC_Init snapshots
+the cold A1 (0x8D) at MAIN.C:544 BEFORE
+PIC_UnmaskIRQ(11) writes 0x85 to the real PIC via
+UntrappedIO_OUT at MAIN.C:607 — the shadow is never
+updated (VIRQ.C:168-169; a trapped write also caches
+the caller's 0x8D at VIRQ.C:54 before stripping bit
+3 for hardware at :61). PHYSICAL A1 WAS 0x85,
+UNMASKED, all along — proven in-record: MIDI played
+and ALIKICK moved=1, both impossible without live
+hardware IRQ 11 service. CONSEQUENCES:
+- The "IRQ11 masked at load -> ATH5K polling ->
+strangle" mechanism is FALSIFIED. The degradation
+phenomenon stands; its mechanism is the audit's
+Fault #2 in full form: level-triggered IRQ 11 in
+PM32 -> SwitchStackISR chains via HDPMI to the BIOS
+INT 73h stub (bypassing ATH5K's V86 chain hook) ->
+BIOS A1 access traps through QPIEMU -> VPIC round
+trip -> PISR never cleared -> line re-fires
+immediately: a PM32<->V86 livelock storm per RX
+frame. Explains sub-1 FPS, MIDI starvation, 28%
+drops, rx=1, and Option 6's escalation to hard lock.
+Fault #2 conviction STANDS, re-based and stronger.
+- The FNIPX seat's 3c92cf1 physical claim (VIRQ
+layer wrote the mask at install) is falsified with
+it — it owns the shadow PICCHK read, not a physical
+write. ALIASET/QPIEMU writer clearances stand.
+- THE VERIFICATION CRITERION IS FALSIFIED: V86
+PICCHK will print 8D on a VSBHDA-resident run even
+with all fixes working. Fourth fix, critical:
+replace the criterion (Ring-0 A1 read via ATH5K, or
+make VPIC_Init/PIC_UnmaskIRQ update vpic.Mask[1]).
+- /PM0 crash root cause is now EXACT: MAIN.C:254
+upstream typo PTRAP_Uninstall_PortTraps(gvars.rm,
+gvars.rm) passes rm as bPM; under /PM0,
+PTRAP_DetectHDPMI was skipped (MAIN.C:491) leaving
+HDPMIAPI_Entry null; ALIFONT refusal -> errexit ->
+_hdpmi_set_cli_handler(NULL): mov ax,9 (EAX=9) +
+FF 1D call through the null pointer = Exception 0D.
+Byte-exact. Fix the typo while VSBHDA is open; a
+build switch skipping the CliHandler install is the
+clean Fault #1 vehicle (keeps /FALIVE + sound).
+- Fix order per the review: (iii) first (IVT 73h
+bridge — mind HDPMI's 512 B real-mode stack — or
+(iii-b) polling-only as the 1-line proof), (i)
+mandatory regardless, (ii) with the SETIF jitter
+caution. Run 1 cleared neither Fault #1 nor
+NECXWR; the post-fix soak decides both.
+This seat's part, owned: read (a) was called
+"decisive" and a conviction was load-anchored on a
+shadow register; the MIDI-played contradiction was
+in evidence already held and was missed here.
