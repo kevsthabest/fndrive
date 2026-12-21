@@ -1930,3 +1930,25 @@ commit e372589 (bench/bareboot/BARE.BAT; the chat text
 had lost 4 trailing spaces in REM lines), staged over
 C:\BENCH1\BARE.BAT, hash-verified on-machine; v2 kept as
 BARE.BK2, v1 as BARE.BK1.
+
+BARE-BOOT SOAK: SURVIVED (2026-12-21 09:39-~10:22 AST).
+BARE.BAT v3 ran the full floor (interactive ATHCONN
+connected first try this time), FNIPXDT loaded, DOOM
+netplay ran ~43 MINUTES — past the 30-min target, 3x
+Lock #11's 12:27 — and exited CLEANLY. FNIPXDT counters
+(owner-read): rx 47229, tx 23120, rx_drops 189 (0.4%),
+tx_retries 0, tx_fails 0, netisr 18668. DECISION TREE
+FIRES: ATH5K.JLM, JemmEx, FNIPXDT and DOOM (DOS/4GW over
+VCPI) are CLEARED — the freeze lives in Option 6's extra
+residents. Next split (audit's tree): bare + HDPMI32I.EXE
+-r alone, separating HDPMI32i from VSBHDA/QPIEMU/NECXWR.
+Wire: capture armed late (09:40:43, 512 MB) after the
+owner started without the re-arm signal; swapped to the
+12 GB unfiltered capture at 09:43:11 after the owner
+authorized deleting 11.43 GB of stale captures (Lock #11
+pcapng kept). Liveness verified on the wire at 10:07
+(file growing at full rate) and 10:18 (write times
+advancing). The 12 GB etl is retained UNCONVERTED
+(pktmon stop only — its pcapng would be ~27 GB, over
+disk headroom); census of the tail is pending a space
+decision. BARE.LOG pull pending the next Option 6 boot.
