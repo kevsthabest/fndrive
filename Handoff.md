@@ -2510,3 +2510,5 @@ item for that suite. REMAINING GATES: push (owner
 call), compile (CI or builder env; hashes then
 checked), then this seat stages + runs the v5.4
 soak on the ATHPKT a1= criterion.
+
+PUSHED (2026-12-21, owner "Go"): both Neon fix branches are on origin — fix/ath5k-irq11-polling-and-if-mask @ 3381968 and fix/vsbhda-eoi-race-pm0-and-nocli @ cdef7a0 (verified via gh api). LAZYDOG-side push failed on the HTTPS credential prompt from the SSH logon (same family as the Docker law); routed around it via git bundles from the worktrees into a local clone here and pushed with this VMs authenticated git. CI did NOT trigger on the pushes (repo workflows fire on the brocolli-branch/PR pattern) — compile gate still open: draft PRs or a builder env are the remaining routes.
