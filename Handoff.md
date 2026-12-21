@@ -1991,3 +1991,28 @@ batch itself launches DOOM (wrapper, so read (b) cannot
 be skipped), step 18 PICCHK read (b), step 19 FNIPXDT
 counter report to screen + BARE.LOG. Run waits on the
 owner's "starting" (DOSBox fresh + 12 GB capture first).
+
+BARE+HDPMI32I SOAK VERDICT (2026-12-21): HDPMI32I
+CLEARED. v4 ran 10:57-~11:29 AST (~32 min), clean DOOM
+exit through the batch wrapper. BARE.LOG: PIC read (a)
+after HDPMI load A1=85 IRQ11 UNMASKED; PIC read (b)
+after exit A1=85 IRQ11 UNMASKED — the audit's PM32
+masking bypass DID NOT occur; per the commissioned tree
+HDPMI32i is genuinely cleared. Counters (batch-logged):
+rx=39927 tx=1158 rx_drops=114 tx_retries=0 tx_fails=0
+netisr=18500. NEW PHENOTYPE: a couple of felt hitches,
+all recovered; wire census (capture-20261221-105636,
+covers 11:12:04-11:28:36 only — the circular etl had
+wrapped; pktmon also lost 210,745 events) shows seven
+DB gaps of 0.91-1.30 s in three clusters (11:13:21-25,
+11:20:55+11:21:17, 11:28:15+22) with DOSBox paused
+through each (lockstep), cadence otherwise a steady
+~35 pkt/s in every 30 s bucket. TX COUNTER REFUTED BY
+THE WIRE: FNIPXDT logged tx=1158 but the DynaBook
+provably transmitted 35,391 unique packets in the
+censused half alone — the tx counter under-counts under
+HDPMI32i (instrument defect for the FNIPX seat to note;
+the rx counter is consistent with the wire). Remaining
+live suspects: the VSBHDA+QPIEMU+ALIASET audio complex
+(prime) vs NECXWR.JLM. Next split: bare + HDPMI + the
+audio complex, NECXWR still absent — owner's call.
