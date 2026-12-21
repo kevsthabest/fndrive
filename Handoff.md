@@ -2317,3 +2317,27 @@ path Option 6 never exercises. Fault #1 is neither
 convicted nor cleared. BARE.LOG holds the gate +
 snapshot; pull pending Option 6. Discriminator
 vehicle is the FNIPX seat's call (routed).
+
+BARE.LOG PULLED + READ (2026-12-21, 18,486 B, staged
+as BARE-V54PM0.LOG on LAZYDOG). DECISIVE CORRECTION
+to the v5.4 reading: PIC read (a) — after the full
+stack, BEFORE DOOM — was already A1=8D IRQ11 MASKED;
+read (b) 8D likewise. The mask is set during the
+AUDIO LOAD, not during play: ATH5K ran the whole
+session on its timer fallback (28% ring drops at
+netplay cadence = the strangle). v4 (HDPMI only)
+read 85h at both ends; the v5.2-lineage full run in
+the same log also read (a) 8D. The masker is in the
+audio complex's load. The audit's 0xA1 caveat fired
+in the audio runs — its product here was degradation,
+not a hollow survival. ALSO LOG-VERIFIED: v5.4
+attempt 1 loaded audio fully (quiet arrangement
+holds) then died at ATHCONN errorlevel=7 (retention;
+the new CONNFAIL logging caught it); attempt 2 is
+the degraded run. PM0 section confirms errorlevel
+255 + the Exception 0D snapshot verbatim. Routed to
+the FNIPX seat: (1) who masks IRQ11 during the audio
+load (VSBHDA install? QPIEMU trap emulation?
+ALIASET?), (2) the /PM0 vehicle ruling. Wire census
+of capture-20261221-155804 still owed (conversion
+status unconfirmed at pull time).
