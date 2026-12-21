@@ -1858,3 +1858,21 @@ the capture unfiltered and raise the circular size to
 12 GB instead (13 min unfiltered = 3.77 GB, so 30 min
 ~= 8.7 GB fits; disk has room). Bare-boot construction
 route is the owner's call.
+
+Bare-boot soak STAGED + VERIFIED (2026-12-20 22:42-22:57
+AST): the FNIPX seat's spec was executed by this seat via
+AGENTD. BARE.BAT reconstructed byte-exact from the spec
+(4,284 B, sha256 10072601... matches the seat's pin) and
+staged to C:\BENCH1, hash-verified on-machine. BENCH1
+inventory 11/11 vs its SHA256.TXT PASS. NONCEGEN.COM
+copied SAWIFI->BENCH1, hash-identical; WIFI.CFG copied
+machine-side, size-verified only (39 B; contents never
+read, never off-machine). FNIPXDT.COM in C:\ARM_B swapped
+to the spec-pinned repo build a6c28ab7 (bundle build
+preserved as FNIPXDT.BK1). JLOAD.EXE + PWRCTL.COM
+present. Stage scripts survive SSH drops server-side —
+the copies/swap landed minutes after the session that
+launched them died (owner's latency call, confirmed).
+Capture for the run: unfiltered, 12 GB circular
+(capstart-soak12.ps1). Run card issued; arming on the
+owner's word.
