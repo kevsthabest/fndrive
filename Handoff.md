@@ -2575,3 +2575,5 @@ Evidence pack: ~/workspace/proactivity/
 fnipx-freeze-fix-soak1-results-2026-12-21.md
 
 BARENC STAGED (AGENTD stage38, 2026-12-21, owner-approved): C:\BENCH1\BARENC.BAT = c05b1f2f (13,848 B; BARE.BAT + /FNOCLI on the VSBHDA line only), hash-verified on-machine; BARE.BAT confirmed untouched (7f8cee90). The /FNOCLI discriminator is armed-ready. (Context: PRs #274/#275 were merged in the owners ferric-drivers cleanup sweep this evening — the fix code is now in main / ali-soundfont-folder; the staged binaries are unchanged.)
+
+/FNOCLI DISCRIMINATOR: INVALID VEHICLE (2026-12-21 22:39). BARENC ran clean through setup (audio gates OK with /FNOCLI active, ATHPKT a1=85, SETUP DONE per BARE.LOG) — then DOOM hung at I_StartupTimer() in its own init, power-cycled, no counters. One-variable delta vs the run that played: the CliHandler is load-bearing for DOOMs timer init under this stack. /FNOCLI retired as a vehicle (cf. /PM0). Fault #1 UNTESTED — a future probe must narrow the conversion, not remove the handler. Next build rung: (iii-a) IVT 73h bridge. Addendum appended to the soak-1 evidence pack.
