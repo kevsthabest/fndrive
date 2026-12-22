@@ -1,0 +1,40 @@
+FNWIFI PASS AUTH, HEALTH denied without DIAG
+PASS STOPPED, both handles released, DOS exit 0
+reader PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+reader PASS FAT12 directory unchanged
+PASS STOPPED, both handles released, DOS exit 0
+FNWIFI PASS AUTH, HEALTH denied without DIAG
+PASS STOPPED, both handles released, DOS exit 0
+publisher PASS ROLE, PWD, HEALTH, MKDIR 200 Created
+publisher PASS FAT12 directory created
+PASS STOPPED, both handles released, DOS exit 0
+FNWIFI PASS AUTH, HEALTH denied without DIAG
+PASS STOPPED, both handles released, DOS exit 0
+operator PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+operator PASS FAT12 directory unchanged
+PASS STOPPED, both handles released, DOS exit 0
+FNWIFI PASS AUTH, HEALTH denied without DIAG
+PASS STOPPED, both handles released, DOS exit 0
+admin PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+admin PASS FAT12 directory unchanged
+PASS STOPPED, both handles released, DOS exit 0
+FNWIFI PASS AUTH, HEALTH
+PASS STOPPED, both handles released, DOS exit 0
+reader PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+reader PASS FAT12 directory unchanged
+PASS STOPPED, both handles released, DOS exit 0
+FNWIFI PASS AUTH, HEALTH
+PASS STOPPED, both handles released, DOS exit 0
+publisher PASS ROLE, PWD, HEALTH, MKDIR 200 Created
+publisher PASS FAT12 directory created
+PASS STOPPED, both handles released, DOS exit 0
+FNWIFI PASS AUTH, HEALTH
+PASS STOPPED, both handles released, DOS exit 0
+operator PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+operator PASS FAT12 directory unchanged
+PASS STOPPED, both handles released, DOS exit 0
+FNWIFI PASS AUTH, HEALTH
+PASS STOPPED, both handles released, DOS exit 0
+admin PASS ROLE, PWD, HEALTH, MKDIR 550 Denied
+admin PASS FAT12 directory unchanged
+PASS STOPPED, both handles released, DOS exit 0
