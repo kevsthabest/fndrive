@@ -29,6 +29,11 @@ from test_iso9660 import ISO_SECTOR_SIZE, build_test_iso
 BUF_SEG = 0x8000  # scratch segment for MSCDEX request headers and sector buffers
 
 
+def to_bcd(n):
+    assert 0 <= n <= 99
+    return ((n // 10) << 4) | (n % 10)
+
+
 def lba_to_msf(lba):
     frames = lba + 150
     f = frames % 75
@@ -242,9 +247,15 @@ def test_mscdex_end_to_end(cd_env):
 
     st, cb = ioctl(0x0C, reply_len=11)
     assert st == 0x0100
-    assert (cb[1], cb[2], cb[3]) == (0x14, 1, 1)
+    assert (cb[1], cb[2], cb[3]) == (0x14, 0x01, 0x01)
+    # LBA 20 -> 170 frames = 00:02:20 -> BCD (0x00, 0x02, 0x20), NOT binary 0x14.
     expected_msf = lba_to_msf(20)
-    assert (cb[6], cb[5], cb[4]) == (expected_msf & 0xFF, (expected_msf >> 8) & 0xFF, (expected_msf >> 16) & 0xFF)
+    exp_m = to_bcd((expected_msf >> 16) & 0xFF)
+    exp_s = to_bcd((expected_msf >> 8) & 0xFF)
+    exp_f = to_bcd(expected_msf & 0xFF)
+    assert (cb[4], cb[5], cb[6]) == (exp_m, exp_s, exp_f)
+    assert (cb[8], cb[9], cb[10]) == (exp_m, exp_s, exp_f)
+    assert cb[6] == 0x20  # explicitly diverges from binary 20 (0x14)
 
     # 12. 1510h cmd 80h READ LONG — Red Book MSF mode (LBA 21..22 = BIG.BIN sectors 0..1)
     rl_req = bytearray(27)
@@ -304,3 +315,98 @@ def test_mscdex_end_to_end(cd_env):
     assert (st, cb[1]) == (0x0100, 0xFF)
     st, cb = ioctl(0x09, reply_len=2)
     assert (st, cb[1]) == (0x0100, 0x01)
+
+
+def test_qchannel_bcd_past_10s_and_reconnect_cd_refresh_nonfatal(tmp_path, monkeypatch):
+    """Verify Q-channel BCD past 10 s (S=14 -> 0x14, F=25 -> 0x25) and non-fatal RECONNECT CD refresh."""
+    iso_path = tmp_path / "long.iso"
+    build_test_iso(iso_path, volume_id="LONGCD")
+    # Extend ISO PVD volume_space_size to 1000 sectors (~13.3 s) so SEEK LBA 925 is valid.
+    raw = bytearray(iso_path.read_bytes())
+    raw.extend(bytes(1000 * ISO_SECTOR_SIZE - len(raw)))
+    pvd_off = 16 * ISO_SECTOR_SIZE
+    struct.pack_into("<I", raw, pvd_off + 80, 1000)
+    struct.pack_into(">I", raw, pvd_off + 84, 1000)
+    iso_path.write_bytes(raw)
+
+    games_dir = tmp_path / "games"
+    games_dir.mkdir()
+    freedos_dir = tmp_path / "freedos"
+    freedos_dir.mkdir()
+    key_file = tmp_path / "pub.key"
+    key_file.write_text(tf.KEY + "\n", encoding="ascii")
+
+    mod = tf.load_server_module()
+    server = mod.DriveServer(
+        {
+            "listen": "127.0.0.1",
+            "port": 0,
+            "allow": ["127.0.0.1"],
+            "profiles": {"publisher": str(key_file)},
+            "workspaces": {
+                "GAMES": {"type": "dir", "path": str(games_dir), "mode": "write", "grants": ["publisher"]},
+                "FREEDOS": {"type": "dir", "path": str(freedos_dir), "mode": "read", "grants": ["publisher"]},
+                "CDROM": {"type": "iso", "path": str(iso_path), "grants": ["publisher"]},
+            },
+        }
+    )
+    server.start()
+    port = server._sock.getsockname()[1]
+    dos = None
+    try:
+        dos = tf.Dos(port, tf.cfg_files(port))
+        dos.run_program(tf.TSR_SEG, "LOAD")
+        assert dos.tsr_paragraphs is not None
+        dos.run_program(tf.PROG2_SEG, "MAP CDROM Q: CD")
+        assert dos.exit_code == 0
+
+        cd_drive = ord("Q") - ord("A")
+
+        def ioctl(subfn, extra=b"", reply_len=16):
+            cb_off = 0x0200
+            dos.uc.mem_write(tf.lin(BUF_SEG, cb_off), bytes([subfn]) + extra + bytes(reply_len))
+            req = bytearray(26)
+            req[0] = 26
+            req[2] = 0x03
+            struct.pack_into("<HH", req, 0x0E, cb_off, BUF_SEG)
+            struct.pack_into("<H", req, 0x12, reply_len)
+            st, _ = send_1510(dos, cd_drive, bytes(req))
+            return st, bytes(dos.uc.mem_read(tf.lin(BUF_SEG, cb_off), reply_len))
+
+        # SEEK to LBA 925 -> 1075 frames = 00:14:25 -> BCD (0x00, 0x14, 0x25)
+        seek_req = bytearray(24)
+        seek_req[0] = 24
+        seek_req[2] = 0x83
+        seek_req[0x0D] = 0
+        struct.pack_into("<I", seek_req, 0x14, 925)
+        st, _ = send_1510(dos, cd_drive, bytes(seek_req))
+        assert st == 0x0100
+
+        st, cb = ioctl(0x0C, reply_len=11)
+        assert st == 0x0100
+        assert (cb[4], cb[5], cb[6]) == (0x00, 0x14, 0x25)
+        assert (cb[8], cb[9], cb[10]) == (0x00, 0x14, 0x25)
+
+        # Clear media-changed flag first (0xFF -> 0x01).
+        st, cb = ioctl(0x09, reply_len=2)
+        assert (st, cb[1]) == (0x0100, 0xFF)
+        st, cb = ioctl(0x09, reply_len=2)
+        assert (st, cb[1]) == (0x0100, 0x01)
+
+        # Simulate DCDINFO failing during RECONNECT: reconnect must still succeed,
+        # stale cd_table volume size must be zeroed, and IOCTL 09h must report 0xFF.
+        def fail_dcdinfo(*_args, **_kwargs):
+            raise mod.DriveError(mod.ERR_GENERAL)
+
+        monkeypatch.setattr(mod.Session, "op_dcdinfo", fail_dcdinfo)
+        dos.run_program(tf.PROG2_SEG, "RECONNECT")
+        assert dos.exit_code == 0
+
+        st, cb = ioctl(0x08, reply_len=5)
+        assert st == 0x0100 and struct.unpack_from("<I", cb, 1)[0] == 0
+        st, cb = ioctl(0x09, reply_len=2)
+        assert (st, cb[1]) == (0x0100, 0xFF)
+    finally:
+        if dos is not None and dos.sock is not None:
+            dos.sock.close()
+        server.stop()

@@ -105,7 +105,6 @@ PV_SIG_CX       equ 5256h       ; 'RV'
 MAX_MAP         equ 4           ; letters per session (contract section 1)
 MAX_HANDLES     equ 16          ; open files across all letters
 MAP_STRIDE      equ 176         ; mapping record size (see map_table)
-MAP_FLAG_CDS    equ 01h         ; CDS published by us
 MAP_FLAG_CD     equ 02h         ; Phase 2 CD-ROM personality
 MAP_FLAG_CHG    equ 04h         ; media changed (cleared on IOCTL 09h read)
 CD_STRIDE       equ 24          ; per-slot CD geometry/TOC cache
@@ -3422,7 +3421,19 @@ pv_reconnect:
         test    byte [bx+3], MAP_FLAG_CD
         jz      .rec_ok
         call    attach_cd_info
-        jc      .rec_done
+        jnc     .rec_cd_chg
+        ; Refresh failure is non-fatal once ATTACH succeeded: zero stale
+        ; cached geometry/TOC and still assert MAP_FLAG_CHG so IOCTL 09h
+        ; reports a media change rather than silently claiming unchanged.
+        push    di
+        call    cd_slot_ptr
+        mov     cx, CD_STRIDE
+.rec_zero_cd:
+        mov     byte [di], 0
+        inc     di
+        loop    .rec_zero_cd
+        pop     di
+.rec_cd_chg:
         or      byte [bx+3], MAP_FLAG_CHG
 .rec_ok:
         clc
@@ -3609,6 +3620,17 @@ msf_to_lba:
 .out:
         pop     ecx
         pop     ebx
+        ret
+
+; byte_to_bcd: AL (0..99) -> packed BCD in AL. Preserves high EAX bits & other regs.
+byte_to_bcd:
+        push    cx
+        mov     cl, ah                  ; preserve caller AH
+        aam                             ; AH = AL / 10, AL = AL % 10
+        shl     ah, 4
+        or      al, ah
+        mov     ah, cl
+        pop     cx
         ret
 
 ; cd_read_sector: BX = map record, DI = cd_table record, EAX = LBA,
@@ -3973,19 +3995,28 @@ mscdex_dispatch:
 .io_0c:
         mov     al, [di+18]             ; adr_ctrl
         mov     [es:si+1], al
-        mov     al, [di+16]             ; track number (1)
+        mov     al, [di+16]             ; track number (BCD per Red Book Q-channel)
+        call    byte_to_bcd
         mov     [es:si+2], al
-        mov     byte [es:si+3], 1       ; point/index = 1
-        mov     eax, [di+8]             ; head_lba -> MSF for track-rel and disc-abs
+        mov     byte [es:si+3], 01h     ; point/index = 01 (BCD)
+        mov     eax, [di+8]             ; head_lba -> MSF, then BCD-encode F/S/M
         call    lba_to_msf              ; AL=F, AH=S, EAX[23:16]=M
-        mov     [es:si+6], al           ; rel F
-        mov     [es:si+5], ah           ; rel S
-        mov     [es:si+10], al          ; abs F
-        mov     [es:si+9], ah           ; abs S
+        push    eax
+        call    byte_to_bcd
+        mov     [es:si+6], al           ; rel F (BCD)
+        mov     [es:si+10], al          ; abs F (BCD)
+        pop     eax
+        push    eax
+        mov     al, ah
+        call    byte_to_bcd
+        mov     [es:si+5], al           ; rel S (BCD)
+        mov     [es:si+9], al           ; abs S (BCD)
+        pop     eax
         shr     eax, 16
-        mov     [es:si+4], al           ; rel M
+        call    byte_to_bcd
+        mov     [es:si+4], al           ; rel M (BCD)
         mov     byte [es:si+7], 0       ; zero byte
-        mov     [es:si+8], al           ; abs M
+        mov     [es:si+8], al           ; abs M (BCD)
         jmp     .req_done_ok
 
 ; --- 1510h cmd 80h: READ LONG ---
