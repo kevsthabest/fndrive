@@ -38,9 +38,34 @@ import shutil
 import socket
 import struct
 import sys
+import importlib.util
 import threading
 import time
 from pathlib import Path
+
+
+def _load_iso9660():
+    try:
+        from . import iso9660 as mod
+        return mod
+    except ImportError:
+        pass
+    try:
+        import iso9660 as mod
+        return mod
+    except ImportError:
+        pass
+    iso_path = Path(__file__).resolve().parent / "iso9660.py"
+    spec = importlib.util.spec_from_file_location("_fndrive_iso9660", iso_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_iso9660 = _load_iso9660()
+ISO_SECTOR_SIZE = _iso9660.ISO_SECTOR_SIZE
+IsoFormatError = _iso9660.IsoFormatError
+IsoImage = _iso9660.IsoImage
 
 # --- Contract constants (WIRE-CONTRACT-DRAFT.md sections 1-5) ---
 
@@ -48,7 +73,7 @@ BANNER = b"220 FERRICNET DRIVE 1\r\n"
 LINE_LIMIT = 160  # bytes including CRLF, section 1 step 1
 HEADER = struct.Struct("<2sBBBBHIHH")  # exactly 16 bytes, section 3
 MAX_BODY = 512
-MAX_CHUNK = 502  # DREAD/DWRITE count bounds, section 4
+MAX_CHUNK = 502  # DREAD/DWRITE/DSECTOR count bounds, section 4
 MAX_PATH = 126  # P field bound, section 4
 FRAME_MAGIC = b"FD"
 FRAME_VERSION = 1
@@ -73,6 +98,8 @@ OP_DREN = 0x1A
 OP_DDEL = 0x1B
 OP_DATTR = 0x1C
 OP_DFREE = 0x1D
+OP_DSECTOR = 0x1E
+OP_DCDINFO = 0x1F
 
 # DOS error codes, contract section 5 table (hex values as integers).
 ERR_NOT_FOUND = 0x02
@@ -239,8 +266,11 @@ def dos_wildcard_match(pattern, name, oem):
 class Workspace:
     """One alias: a host folder plus its configured access mode."""
 
+    is_cd = False
+
     def __init__(self, alias, path, mode, grants):
         self.alias = alias
+        self.label = alias
         self.root = Path(path).resolve()
         self.mode = mode  # "read" or "write" from configuration
         self.grants = set(grants)  # roles explicitly granted this alias
@@ -343,6 +373,81 @@ class Workspace:
         if candidate.exists() or not self._confined(candidate):
             raise DriveError(ERR_DENIED)
         return candidate, False
+
+
+class IsoWorkspace:
+    """One CD-ROM alias backed by a read-only ISO 9660 image (SPEC §6.2)."""
+
+    is_cd = True
+    MAX_ISO_DIRS = 4096
+
+    def __init__(self, alias, path, grants, *, iso=None):
+        self.alias = alias
+        self.root = Path(path).resolve()
+        self.mode = "read"  # CD images are always read-only
+        self.grants = set(grants)
+        self.iso = iso
+        self.label = (iso.volume_id if iso is not None and iso.volume_id else alias)
+
+    def bind(self):
+        """Open a fresh IsoImage for one ATTACH mapping (allows live image swap)."""
+        iso = IsoImage(self.root)
+        return IsoWorkspace(self.alias, self.root, self.grants, iso=iso)
+
+    def visible_entries(self, directory, oem):
+        entries = self.iso.list_dir(directory)
+        folded = {}
+        for entry in entries:
+            folded.setdefault(oem.fold(entry.name), []).append(entry)
+        visible = []
+        hidden = 0
+        for entry in entries:
+            if not oem.valid(entry.name) or len(folded[oem.fold(entry.name)]) > 1:
+                hidden += 1
+            else:
+                visible.append(entry)
+        return visible, hidden
+
+    def count_hidden(self, oem):
+        total = 0
+        visited = set()
+        stack = [self.iso.root]
+        while stack:
+            cur = stack.pop()
+            if cur.lba in visited:
+                continue
+            if len(visited) >= self.MAX_ISO_DIRS:
+                break
+            visited.add(cur.lba)
+            visible, hidden = self.visible_entries(cur, oem)
+            total += hidden
+            for entry in visible:
+                if entry.is_dir and entry.lba not in visited:
+                    stack.append(entry)
+        return total
+
+    def resolve(self, rel_components, oem):
+        current = self.iso.root
+        last = len(rel_components) - 1
+        for index, comp in enumerate(rel_components):
+            if not current.is_dir:
+                raise DriveError(ERR_PATH_NOT_FOUND)
+            visible, _ = self.visible_entries(current, oem)
+            match = None
+            target_key = oem.fold(comp)
+            for entry in visible:
+                if oem.fold(entry.name) == target_key:
+                    match = entry
+                    break
+            if match is None:
+                if index == last:
+                    raise DriveError(ERR_NOT_FOUND)
+                raise DriveError(ERR_PATH_NOT_FOUND)
+            current = match
+        return current
+
+    def resolve_for_create(self, rel_components, oem):
+        raise DriveError(ERR_WRITE_PROTECTED)
 
 
 def counted(body, offset=0, *, final=True):
@@ -550,10 +655,12 @@ class Session:
     def close_all(self):
         for mapping in self.mappings.values():
             for record in mapping.handles.values():
-                try:
-                    record["file"].close()
-                except OSError:
-                    pass
+                fh = record.get("file")
+                if fh is not None:
+                    try:
+                        fh.close()
+                    except OSError:
+                        pass
         self.mappings.clear()
 
     # -- helpers shared by verbs --
@@ -604,6 +711,8 @@ class Session:
             OP_DDEL: self.op_delete,
             OP_DATTR: self.op_attr,
             OP_DFREE: self.op_free,
+            OP_DSECTOR: self.op_dsector,
+            OP_DCDINFO: self.op_dcdinfo,
         }.get(opcode)
         if handler is None:
             return b"", ERR_INVALID
@@ -611,6 +720,9 @@ class Session:
             return handler(mapping_id, body), 0
         except DriveError as err:
             return b"", err.status
+        except IsoFormatError as exc:
+            self.server.audit(f"ISO_FORMAT op={opcode:02X} {exc}")
+            return b"", ERR_READ_FAULT
         except OSError as exc:
             self.server.audit(f"STORAGE op={opcode:02X} errno={exc.errno}")
             return b"", storage_error(exc, ERR_GENERAL).status
@@ -630,15 +742,21 @@ class Session:
             raise DriveError(ERR_DENIED)  # unknown or ungranted alias
         if len(self.mappings) >= 4:
             raise DriveError(ERR_TOO_MANY)
+        if workspace.is_cd:
+            try:
+                workspace = workspace.bind()
+            except (IsoFormatError, OSError) as exc:
+                self.server.audit(f"ATTACH_ISO_FAIL alias={alias} {type(exc).__name__}")
+                raise DriveError(ERR_READ_FAULT)
         new_id = next(i for i in range(1, 5) if i not in self.mappings)
         mapping = Mapping(new_id, workspace)
-        self.mappings[new_id] = mapping
         hidden = workspace.count_hidden(self.oem)
+        self.mappings[new_id] = mapping
         writable = 1 if self.writable(mapping) else 0
         self.server.audit(f"ATTACH role={self.role} alias={alias} "
-                          f"mapping={new_id} writable={writable}")
+                          f"mapping={new_id} writable={writable} cd={int(workspace.is_cd)}")
         return (struct.pack("<BBI", new_id, writable, hidden)
-                + pack_string(alias))
+                + pack_string(workspace.label))
 
     def op_detach(self, mapping_id, body):
         mapping = self.mapping(mapping_id)
@@ -667,6 +785,35 @@ class Session:
         if access not in (0, 1, 2):
             raise DriveError(ERR_INVALID)
         components, _ = parse_path(path, self.oem)
+        if mapping.workspace.is_cd:
+            if create_action is not None:
+                # Extended open on a CD can only open an existing file read-only.
+                low = create_action & 0x0F
+                high = create_action >> 4
+                if low == 2 or access != 0:
+                    raise DriveError(ERR_WRITE_PROTECTED)
+                try:
+                    target = mapping.workspace.resolve(components, self.oem)
+                except DriveError as err:
+                    if err.status == ERR_NOT_FOUND and high == 1:
+                        raise DriveError(ERR_WRITE_PROTECTED)
+                    raise
+                if low == 0:
+                    raise DriveError(ERR_EXISTS)
+                if low != 1:
+                    raise DriveError(ERR_INVALID)
+            else:
+                target = mapping.workspace.resolve(components, self.oem)
+                if access != 0:
+                    raise DriveError(ERR_WRITE_PROTECTED)
+            if target.is_dir:
+                raise DriveError(ERR_DENIED)
+            handle_id = self.next_handle
+            self.next_handle += 1
+            mapping.handles[handle_id] = {
+                "iso_entry": target, "access": 0,
+            }
+            return handle_id, target.metadata(), 1
         if create_action is None:
             target = mapping.workspace.resolve(components, self.oem)
             exists = True
@@ -750,8 +897,12 @@ class Session:
         if record["access"] == 1:
             raise DriveError(ERR_DENIED)
         try:
-            record["file"].seek(offset)
-            data = record["file"].read(count)
+            iso_entry = record.get("iso_entry")
+            if iso_entry is not None:
+                data = mapping.workspace.iso.read_file(iso_entry, offset, count)
+            else:
+                record["file"].seek(offset)
+                data = record["file"].read(count)
         except OSError:
             raise DriveError(ERR_READ_FAULT)
         if self.server.log_ops:
@@ -803,7 +954,11 @@ class Session:
         record = self.get_handle(mapping, handle_id)
         # The contract's only seek is end-relative; the caller keeps
         # the SFT position, so this computes without moving anything.
-        size = os.fstat(record["file"].fileno()).st_size
+        iso_entry = record.get("iso_entry")
+        if iso_entry is not None:
+            size = iso_entry.size
+        else:
+            size = os.fstat(record["file"].fileno()).st_size
         position = size + displacement
         if not 0 <= position <= 0xffffffff:
             raise DriveError(ERR_SEEK)
@@ -815,12 +970,15 @@ class Session:
             raise DriveError(ERR_INVALID)
         handle_id, mode = struct.unpack("<IB", body)
         record = self.get_handle(mapping, handle_id)
+        fh = record.get("file")
         if mode == 1:
-            record["file"].flush()
+            if fh is not None:
+                fh.flush()
             return b""
         if mode != 0:
             raise DriveError(ERR_INVALID)
-        record["file"].close()
+        if fh is not None:
+            fh.close()
         del mapping.handles[handle_id]
         return b""
 
@@ -828,6 +986,8 @@ class Session:
         mapping = self.mapping(mapping_id)
         components, _ = parse_path(body, self.oem)
         target = mapping.workspace.resolve(components, self.oem)
+        if mapping.workspace.is_cd:
+            return target.metadata()
         return metadata(target)
 
     def op_dfind(self, mapping_id, body):
@@ -841,12 +1001,15 @@ class Session:
                 raise DriveError(ERR_INVALID)
             *dir_components, pattern = components
             directory = mapping.workspace.resolve(dir_components, self.oem)
-            if not directory.is_dir():
+            is_dir = directory.is_dir if mapping.workspace.is_cd else directory.is_dir()
+            if not is_dir:
                 raise DriveError(ERR_PATH_NOT_FOUND)
             visible, _ = mapping.workspace.visible_entries(directory, self.oem)
             matches = []
             for entry in visible:
-                entry_attr = dos_attr(Path(entry.path))
+                entry_attr = (
+                    entry.dos_attr() if mapping.workspace.is_cd else dos_attr(Path(entry.path))
+                )
                 # DOS find semantics: an entry carrying hidden, system
                 # or directory bits surfaces only when the search
                 # attributes ask for that class (flagged in Handoff).
@@ -854,7 +1017,7 @@ class Session:
                 if special & ~attr:
                     continue
                 if dos_wildcard_match(pattern, entry.name, self.oem):
-                    matches.append(Path(entry.path))
+                    matches.append(entry if mapping.workspace.is_cd else Path(entry.path))
             matches.sort(key=lambda p: self.oem.fold(p.name).encode(self.oem.codec))
             if len(mapping.cursors) >= 4:
                 evicted = mapping.cursor_order.pop(0)
@@ -877,7 +1040,8 @@ class Session:
             raise DriveError(ERR_NO_MORE)
         found = state["matches"][state["index"]]
         state["index"] += 1
-        return (struct.pack("<I", cursor_id) + metadata(found)
+        meta = found.metadata() if mapping.workspace.is_cd else metadata(found)
+        return (struct.pack("<I", cursor_id) + meta
                 + pack_string(self.oem.fold(found.name), self.oem.codec))
 
     def _mutation_path(self, mapping, body, offset=0):
@@ -943,7 +1107,8 @@ class Session:
         if mode == 0:
             if attr != 0:
                 raise DriveError(ERR_INVALID)  # a get carries attr zero
-            return struct.pack("<B", dos_attr(target))
+            res = target.dos_attr() if mapping.workspace.is_cd else dos_attr(target)
+            return struct.pack("<B", res)
         if mode != 1:
             raise DriveError(ERR_INVALID)
         self.require_writable(mapping)
@@ -963,6 +1128,9 @@ class Session:
         mapping = self.mapping(mapping_id)
         if body:
             raise DriveError(ERR_INVALID)
+        if mapping.workspace.is_cd:
+            total_clusters = min(mapping.workspace.iso.total_sectors, 0xFFFF)
+            return struct.pack("<HHHH", 4, 0, 512, total_clusters)
         usage = shutil.disk_usage(mapping.workspace.root)
         # Synthesized geometry: 512-byte sectors, 8 per cluster. The
         # per-version clamps are an open review item in the contract;
@@ -971,6 +1139,36 @@ class Session:
         total_clusters = min(usage.total // cluster, 0xFFFF)
         free_clusters = min(usage.free // cluster, total_clusters)
         return struct.pack("<HHHH", 8, free_clusters, 512, total_clusters)
+
+    def op_dsector(self, mapping_id, body):
+        """Phase 2 CD raw 2048-byte sector slice read (SPEC §6.2)."""
+        mapping = self.mapping(mapping_id)
+        if not mapping.workspace.is_cd or len(body) != 8:
+            raise DriveError(ERR_INVALID)
+        lba, offset, count = struct.unpack("<IHH", body)
+        if not 1 <= count <= MAX_CHUNK or offset + count > ISO_SECTOR_SIZE:
+            raise DriveError(ERR_INVALID)
+        try:
+            return mapping.workspace.iso.read_sector(lba, offset, count)
+        except IndexError:
+            raise DriveError(ERR_SEEK)
+        except OSError:
+            raise DriveError(ERR_READ_FAULT)
+
+    def op_dcdinfo(self, mapping_id, body):
+        """Phase 2 CD geometry & TOC metadata (SPEC §6.2)."""
+        mapping = self.mapping(mapping_id)
+        if not mapping.workspace.is_cd or body:
+            raise DriveError(ERR_INVALID)
+        total_sectors, first_track, last_track, leadout_lba, tracks = (
+            mapping.workspace.iso.toc_info()
+        )
+        out = bytearray(
+            struct.pack("<IBBIB", total_sectors, first_track, last_track, leadout_lba, len(tracks))
+        )
+        for track_no, adr_ctrl, start_lba in tracks:
+            out += struct.pack("<BBI", track_no, adr_ctrl, start_lba)
+        return bytes(out)
 
 
 # --- Server ---
@@ -994,9 +1192,13 @@ class DriveServer:
             alias = alias.upper()
             if not _ALIAS_RE.fullmatch(alias):
                 raise ValueError(f"bad alias {alias}")
-            self.workspaces[alias] = Workspace(
-                alias, spec["path"], spec.get("mode", "read"),
-                [g.lower() for g in spec.get("grants", [])])
+            grants = [g.lower() for g in spec.get("grants", [])]
+            ws_type = spec.get("type", "dir").lower()
+            if ws_type in ("iso", "cd"):
+                self.workspaces[alias] = IsoWorkspace(alias, spec["path"], grants)
+            else:
+                self.workspaces[alias] = Workspace(
+                    alias, spec["path"], spec.get("mode", "read"), grants)
         self.audit_path = config.get("audit_log")
         self._audit_lock = threading.Lock()
         self._counter_lock = threading.Lock()

@@ -2592,3 +2592,24 @@ RUN A WIRE CENSUS (capture-20261222-112621.pcapng, correct file after the first 
 RUN B (OPTION 6 QUALIFICATION) VERDICT: PASS with notes (2026-12-22). Real :STANDALONE profile, quartet as staged, ~30 min DOOM: no freeze, clean exit; S6ALI.LOG confirms ALIKICK moved=1, ALIMIDI/ALIFONT ready in the real profile; counters rx 35416 tx 63696 drops 97 (0.27%) retries 2468 fails 43 netisr 109314191. NECXWR.COM /M formally cleared (resident all run). Notes: (1) owner reported audio slowdowns during gameplay (game itself fine) - stability qualification passes, audio feel in the full profile is imperfect, cause open; (2) retries/fails at the midday class for the second run running (Run A 73/min, Run B ~82/min vs midnight soak ~13/min) with flat cadence - RF-environment reading strengthened; (3) the profile PMU section never lands: S6THR.LOG/S6BAT.LOG do not exist after the boot (owner suspicion confirmed by pull) - THROTTLE 1 is never applied, CPU at full clock, throttle excluded from the audio question; the PMU branch failure is its own small open item; (4) second-game leg NOT RUN - no second IPX game available (owner), waived, not a failure. Run B wire census appended when it lands.
 
 RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AST, span 1860.8 s (31 min); 63 buckets FLAT ~1,050-1,090/30 s, no decay, no collapse; gaps = startup cluster (+3..+24 s, boot/connect) plus exactly ONE in-session hitch cluster (+342-346 s, three ~1 s stalls) - the fewest hitches of any long run (soak-2: nine, Run A: six). The owner-reported audio slowdowns do NOT map to wire stalls, so they are local audio-path contention, not network. Qualification record closed: the quartet (PR #276 VSBHDA 34d21b73, PR #277 ATH5K 088e8c4b + ATHPKT c70b966a, fnipx PR #3 divider FNIPXDT 926d8a8b) is the live Option 6 configuration.
+
+### Claim: Phase 2 CD personality — server ISO 9660 + proposed wire amendment (Neon, 2026-12-23)
+
+- Branch `feat/phase2-cd-server-and-mscdex` (draft PR #2): implements the
+  server side of `SPEC.md §6.2` (`server/iso9660.py`, `IsoWorkspace` in
+  `server/drive_server.py`, offline unit/TCP tests in `tests/test_iso9660.py`).
+  `FNDRIVE.COM` is untouched in this PR.
+- **Wire amendment (owner-ratified 2026-12-23, on the PR #2 re-review PASS):**
+  - `OP_DSECTOR` (`0x1E`, authorized by `SPEC.md §6.2`): reads `1..502` raw
+    bytes at `offset` within 2048-byte sector `lba` (`offset + count <= 2048`).
+  - `OP_DCDINFO` (`0x1F`, proposed new opcode for `SPEC.md §6.2` disc geometry
+    and TOC readout): returns `total_sectors`, `first_track`, `last_track`,
+    `leadout_lba`, and per-track `(track_no, adr_ctrl, start_lba)`.
+- Review hardening applied on PR #2: visited-set + directory cap in
+  `IsoWorkspace.count_hidden`, `IsoFormatError(OSError)` mapped to
+  `ERR_READ_FAULT` in `Session.dispatch`, extent bounds/size validation +
+  bounded LRU directory cache in `IsoImage`, lazy `bind()` on `ATTACH` (bad
+  ISO config never kills server startup and supports UNMAP+MAP image swap),
+  full stripped 32-byte PVD volume label, separator/control-byte screening on
+  ISO identifiers, and loader-independent `iso9660.py` sibling import.
+

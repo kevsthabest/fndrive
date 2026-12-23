@@ -164,6 +164,22 @@ session. Offsets are bytes. Reject overflow before touching data.
 | 1B | DDEL | P | – |
 | 1C | DATTR | mode:b, attr:b, P | resulting attr:b |
 | 1D | DFREE | – | sectors per cluster:u, free clusters:u, bytes per sector:u, total clusters:u |
+| 1E | DSECTOR | lba:d, offset:u, count:u | count raw bytes (2048-byte sector slice; Phase 2 CD only) |
+| 1F | DCDINFO | – | total_sectors:d, first_track:b, last_track:b, leadout_lba:d, num_tracks:b, tracks:(track_no:b, adr_ctrl:b, start_lba:d)* (Phase 2 CD only) |
+
+**Phase 2 CD amendment (owner-ratified 2026-12-23):**
+an alias configured with `"type": "iso"` presents a read-only ISO 9660 image
+through the same read-only `D*` verbs (`ATTACH` returns `writable=0`, hidden
+non-8.3 count, and the full stripped 32-byte ISO Primary Volume Descriptor
+volume identifier as `label`, falling back to the alias if blank; mutations
+return `ERR_WRITE_PROTECTED`). `DSECTOR` (`0x1E`, authorized by `SPEC §6.2`)
+reads `1..502` raw bytes at `offset` within 2048-byte sector `lba`
+(`offset + count <= 2048`, out-of-range `lba` returns `ERR_SEEK`). `DCDINFO`
+(`0x1F`, new opcode supplying `SPEC §6.2` disc geometry and TOC
+metadata) returns total sectors, first/last track, lead-out LBA, and per-track
+`(track_no, adr_ctrl, start_lba)` entries (Mode 1 data track `adr_ctrl=0x14`,
+`start_lba=0` for data-only ISOs; extensible to multi-track CUE/BIN in Phase 3).
+Both verbs return `ERR_INVALID` on non-CD mappings.
 
 HEALTH uses mapping 0. Validate exactly 13 eight-digit uppercase hex
 words with RC8 bounds. Fields in order are offers, rx, tx, arp, drops, full,
