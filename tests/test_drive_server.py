@@ -27,6 +27,8 @@ HEADER = struct.Struct("<2sBBBBHIHH")
 OP_ATTACH = 0x01
 OP_DETACH = 0x02
 OP_HEALTH = 0x03
+OP_CAPS = 0x04
+FLAG_MORE = 0x01
 OP_DOPEN = 0x10
 OP_DCREATE = 0x11
 OP_DREAD = 0x12
@@ -113,6 +115,72 @@ class DriveClient:
         kind, status, reply = self.call(opcode, mapping, body)
         assert kind == 1, f"op {opcode:02X} failed with status {status:02X}h"
         return reply
+
+    # -- bulk amendment helpers (section 3) --
+
+    def send_frame(self, opcode, mapping=0, body=b"", flags=0, req_id=None):
+        if req_id is None:
+            req_id = self.next_id
+            self.next_id += 1
+        frame = HEADER.pack(b"FD", 1, opcode, 0, mapping, 0, req_id,
+                            len(body), flags) + body
+        self.sock.sendall(frame)
+        return req_id
+
+    def recv_frame(self):
+        magic, version, rop, kind, rmap, status, rid, blen, res = \
+            HEADER.unpack(self.read_exact(HEADER.size))
+        assert (magic, version) == (b"FD", 1), "bad reply magic/version"
+        body = self.read_exact(blen) if blen else b""
+        return rop, kind, rmap, status, rid, body, res & 0xFF
+
+    def caps(self):
+        kind, status, reply = self.call(OP_CAPS, 0, b"")
+        assert kind == 1, f"CAPS failed with status {status:02X}h"
+        return struct.unpack("<I", reply)[0]
+
+    def bulk_read(self, mapping, handle, offset, count):
+        """One bulk DREAD; returns (data, [(frame_len, flags)], status)."""
+        req_id = self.send_frame(
+            OP_DREAD, mapping, struct.pack("<IIH", handle, offset, count))
+        frames = []
+        data = bytearray()
+        while True:
+            rop, kind, rmap, status, rid, body, flags = self.recv_frame()
+            assert (rop, rmap, rid) == (OP_DREAD, mapping, req_id), \
+                "sequence frame does not echo the request"
+            frames.append((len(body), flags))
+            if kind == 2:
+                return bytes(data), frames, status
+            assert kind == 1, "request frame inside a reply sequence"
+            data += body
+            if not flags & FLAG_MORE:
+                return bytes(data), frames, 0
+
+    def bulk_write(self, mapping, handle, offset, data):
+        """One bulk DWRITE as a frame sequence; returns the reply."""
+        count = len(data)
+        req_id = self.next_id
+        self.next_id += 1
+        first = struct.pack("<IIH", handle, offset, count) + data[:502]
+        pos = min(502, count)
+        self.send_frame(OP_DWRITE, mapping, first,
+                        FLAG_MORE if pos < count else 0, req_id)
+        while pos < count:
+            chunk = data[pos:pos + 512]
+            pos += len(chunk)
+            self.send_frame(OP_DWRITE, mapping, chunk,
+                            FLAG_MORE if pos < count else 0, req_id)
+        rop, kind, rmap, status, rid, body, flags = self.recv_frame()
+        assert (rop, rmap, rid) == (OP_DWRITE, mapping, req_id)
+        return kind, status, body
+
+    def expect_closed(self):
+        try:
+            data = self.sock.recv(64)
+        except ConnectionResetError:
+            data = b""
+        assert data == b"", "server must close on a framing error"
 
     def attach(self, alias):
         reply = self.ok(OP_ATTACH, 0, p_field(alias))
@@ -551,6 +619,138 @@ class DriveServerTests(unittest.TestCase):
         self.assertTrue(reply[0] & 0x01)
         # Restore writability for other tests sharing the folder.
         c.ok(OP_DATTR, games, struct.pack("<BB", 1, 0x00) + p_field("README.TXT"))
+        c.close()
+
+    # -- bulk amendment (contract section 3) --
+
+    def test_caps_negotiation(self):
+        c = self.client()
+        self.assertEqual(c.caps(), 1)  # bit 0: BULK
+        # CAPS is session scope: a mapping ID or a body is invalid,
+        # and a refused CAPS does not negotiate anything.
+        self.assertEqual(c.call(OP_CAPS, 1, b""), (2, 0x57, b""))
+        self.assertEqual(c.call(OP_CAPS, 0, b"x"), (2, 0x57, b""))
+        c.close()
+
+    def test_bulk_read_sequences(self):
+        c = self.client()
+        m, _, _ = c.attach("GAMES")
+        path = self.dirs["GAMES"] / "BULK.BIN"
+        pattern = bytes(((i >> 9) ^ i) & 0xFF for i in range(40_000))
+        path.write_bytes(pattern)
+        self.addCleanup(path.unlink, missing_ok=True)
+        reply = c.ok(OP_DOPEN, m, b"\x00" + p_field("BULK.BIN"))
+        handle = struct.unpack("<I", reply[:4])[0]
+        c.caps()
+        # A full 32768 in one request: 64 frames of 512, MORE on
+        # all but the last.
+        data, frames, status = c.bulk_read(m, handle, 0, 32768)
+        self.assertEqual(status, 0)
+        self.assertEqual(data, pattern[:32768])
+        self.assertEqual(len(frames), 64)
+        self.assertTrue(all(f == (512, FLAG_MORE) for f in frames[:-1]))
+        self.assertEqual(frames[-1], (512, 0))
+        # An exact multiple of 512 ends on a full final frame.
+        data, frames, _ = c.bulk_read(m, handle, 0, 1024)
+        self.assertEqual(data, pattern[:1024])
+        self.assertEqual(frames, [(512, FLAG_MORE), (512, 0)])
+        # A short read at EOF is one final frame with the remainder.
+        data, frames, _ = c.bulk_read(m, handle, 39_900, 32768)
+        self.assertEqual(data, pattern[39_900:])
+        self.assertEqual(frames, [(100, 0)])
+        # An empty read at EOF is one empty final frame, not an error.
+        data, frames, _ = c.bulk_read(m, handle, 40_000, 1000)
+        self.assertEqual((data, frames), (b"", [(0, 0)]))
+        # Counts at the classic cap keep the classic single frame.
+        data, frames, _ = c.bulk_read(m, handle, 0, 502)
+        self.assertEqual(data, pattern[:502])
+        self.assertEqual(frames, [(502, 0)])
+        c.ok(OP_DCLOSE, m, reply[:4] + b"\x00")
+        c.close()
+
+    def test_bulk_write_round_trip(self):
+        c = self.client()
+        m, _, _ = c.attach("GAMES")
+        path = self.dirs["GAMES"] / "BULKW.BIN"
+        self.addCleanup(path.unlink, missing_ok=True)
+        reply = c.ok(OP_DCREATE, m, b"\x02\x11\x00" + p_field("BULKW.BIN"))
+        handle = struct.unpack("<I", reply[:4])[0]
+        c.caps()
+        pattern = bytes(((i >> 7) ^ i) & 0xFF for i in range(20_000))
+        kind, status, body = c.bulk_write(m, handle, 0, pattern)
+        self.assertEqual(kind, 1)
+        self.assertEqual(struct.unpack("<H", body)[0], 20_000)
+        # A bulk write at a nonzero offset lands where addressed.
+        kind, status, body = c.bulk_write(m, handle, 19_000, pattern[:2000])
+        self.assertEqual(struct.unpack("<H", body)[0], 2000)
+        c.ok(OP_DCLOSE, m, reply[:4] + b"\x00")
+        self.assertEqual(path.read_bytes(),
+                         pattern[:19_000] + pattern[:2000])
+        c.close()
+
+    def test_bulk_framing_errors_close(self):
+        # MORE from a session that never negotiated bulk.
+        c = self.client()
+        m, _, _ = c.attach("GAMES")
+        c.send_frame(OP_DWRITE, m, b"x" * 512, flags=FLAG_MORE)
+        c.expect_closed()
+        c.close()
+
+        # MORE on a read request: only write requests carry it.
+        c = self.client()
+        m, _, _ = c.attach("GAMES")
+        c.caps()
+        c.send_frame(OP_DREAD, m, struct.pack("<IIH", 1, 0, 2000),
+                     flags=FLAG_MORE)
+        c.expect_closed()
+        c.close()
+
+        # A non-final write frame that is not a full frame.
+        c = self.client()
+        m, _, _ = c.attach("GAMES")
+        reply = c.ok(OP_DCREATE, m, b"\x02\x11\x00" + p_field("BULKF.BIN"))
+        handle = struct.unpack("<I", reply[:4])[0]
+        c.caps()
+        req_id = c.send_frame(
+            OP_DWRITE, m,
+            struct.pack("<IIH", handle, 0, 5000) + bytes(502),
+            flags=FLAG_MORE)
+        c.send_frame(OP_DWRITE, m, bytes(100), flags=FLAG_MORE,
+                     req_id=req_id)
+        c.expect_closed()
+        c.close()
+
+        # A final write frame that leaves the total short.
+        c = self.client()
+        m, _, _ = c.attach("GAMES")
+        reply = c.ok(OP_DOPEN, m, b"\x02" + p_field("BULKF.BIN"))
+        handle = struct.unpack("<I", reply[:4])[0]
+        c.caps()
+        req_id = c.send_frame(
+            OP_DWRITE, m,
+            struct.pack("<IIH", handle, 0, 600) + bytes(502),
+            flags=FLAG_MORE)
+        c.send_frame(OP_DWRITE, m, bytes(50), flags=0, req_id=req_id)
+        c.expect_closed()
+        c.close()
+        (self.dirs["GAMES"] / "BULKF.BIN").unlink(missing_ok=True)
+
+    def test_classic_session_unchanged(self):
+        # Without CAPS the amendment is invisible: the classic count
+        # bound still refuses 503, and a bulk-sized request is an
+        # error reply, not a sequence.
+        c = self.client()
+        m, _, _ = c.attach("GAMES")
+        reply = c.ok(OP_DOPEN, m, b"\x00" + p_field("README.TXT"))
+        handle = reply[:4]
+        self.assertEqual(
+            c.call(OP_DREAD, m, handle + struct.pack("<IH", 0, 503)),
+            (2, 0x57, b""))
+        self.assertEqual(
+            c.call(OP_DREAD, m, handle + struct.pack("<IH", 0, 32768)),
+            (2, 0x57, b""))
+        data = c.ok(OP_DREAD, m, handle + struct.pack("<IH", 0, 100))
+        self.assertEqual(data, b"hello dynabook\n")
         c.close()
 
     # -- framing discipline --

@@ -13,8 +13,8 @@ HEALTH = b"200 H1" + b"".join(
 ) + b"\r\n"
 
 
-def frame(op, mapping, seq, body=b"", kind=0, status=0):
-    return HEADER.pack(b"FD",1,op,kind,mapping,status,seq,len(body),0) + body
+def frame(op, mapping, seq, body=b"", kind=0, status=0, flags=0):
+    return HEADER.pack(b"FD",1,op,kind,mapping,status,seq,len(body),flags) + body
 
 
 def check(raw, request=None):
@@ -24,9 +24,9 @@ def check(raw, request=None):
     body = raw[HEADER.size:]
     if magic != b"FD" or version != 1 or reserved or not seq:
         raise ValueError("identity")
-    if not (1 <= op <= 3 or 0x10 <= op <= 0x1d):
+    if not (1 <= op <= 4 or 0x10 <= op <= 0x1d):
         raise ValueError("opcode")
-    if mapping not in ((0,) if op in (1,3) else (1,2,3,4)):
+    if mapping not in ((0,) if op in (1,3,4) else (1,2,3,4)):
         raise ValueError("mapping")
     if size > 512 or size != len(body):
         raise ValueError("length")
@@ -143,6 +143,194 @@ class Review(unittest.TestCase):
                     frame(0x13,1,3,kind=1,status=19)):
             with self.assertRaises(ValueError):
                 check(raw,check(TRUNCATE))
+
+
+def parse_frame(raw):
+    """Split one frame into its fields, enforcing the grammar both
+    modes share: identity, the reserved byte staying zero, flags
+    carrying at most MORE, and the length matching the bytes."""
+    if len(raw) < HEADER.size:
+        raise ValueError("incomplete header")
+    magic,version,op,kind,mapping,status,seq,size,reserved = \
+        HEADER.unpack_from(raw)
+    body = raw[HEADER.size:]
+    if magic != b"FD" or version != 1 or not seq:
+        raise ValueError("identity")
+    if reserved >> 8 or reserved & 0xFE:
+        raise ValueError("reserved or unknown flag bits")
+    if size > 512 or size != len(body):
+        raise ValueError("length")
+    if kind not in (0,1,2) or bool(status) != (kind == 2) or (status and size):
+        raise ValueError("status")
+    return op,kind,mapping,status,seq,body,reserved & 1
+
+
+def check_bulk_read(request, frames, negotiated=True):
+    """Validate one bulk DREAD reply sequence against its request.
+
+    Returns ("ok", total) for a completed sequence or ("error",
+    status, total) when an error frame replaces the remainder.
+    """
+    op,kind,mapping,status,seq,body,flags = parse_frame(request)
+    if op != 0x12 or kind or flags:
+        raise ValueError("not a classic-shaped read request")
+    handle,offset,count = struct.unpack("<IIH", body)
+    if not handle or not 502 < count <= 32768 or offset+count > 0xffffffff:
+        raise ValueError("bulk range")
+    total = 0
+    for index, raw in enumerate(frames):
+        fop,fkind,fmap,fstatus,fseq,fbody,fflags = parse_frame(raw)
+        if (fop,fmap,fseq) != (op,mapping,seq):
+            raise ValueError("sequence frame does not echo the request")
+        if fflags and not negotiated:
+            raise ValueError("MORE without negotiated bulk")
+        if fkind == 2:
+            if index != len(frames)-1:
+                raise ValueError("frames after an error frame")
+            return ("error", fstatus, total)
+        if fkind != 1:
+            raise ValueError("request frame inside a reply sequence")
+        if fflags and len(fbody) != 512:
+            raise ValueError("non-final frame is not a full 512 bytes")
+        total += len(fbody)
+        if total > count:
+            raise ValueError("sequence overruns the declared count")
+        if not fflags:
+            if index != len(frames)-1:
+                raise ValueError("frames after the final frame")
+            return ("ok", total)
+    raise ValueError("sequence never terminates")
+
+
+def check_bulk_write(frames, reply):
+    """Validate one bulk DWRITE request sequence and its single
+    reply. Returns the declared (and delivered) byte count."""
+    if not frames:
+        raise ValueError("empty sequence")
+    op,kind,mapping,status,seq,body,flags = parse_frame(frames[0])
+    if op != 0x13 or kind:
+        raise ValueError("not a write sequence")
+    handle,offset,count = struct.unpack_from("<IIH", body)
+    if not handle or not 502 < count <= 32768 or offset+count > 0xffffffff:
+        raise ValueError("bulk range")
+    if not flags or len(body) != 512:
+        raise ValueError("first frame must be a full MORE frame")
+    delivered = len(body) - 10
+    for raw in frames[1:]:
+        fop,fkind,fmap,fstatus,fseq,fbody,fflags = parse_frame(raw)
+        if (fop,fmap,fseq) != (op,mapping,seq) or fkind:
+            raise ValueError("continuation does not continue the request")
+        if fflags and len(fbody) != 512:
+            raise ValueError("non-final frame is not a full 512 bytes")
+        delivered += len(fbody)
+        if delivered > count:
+            raise ValueError("sequence overruns the declared count")
+        if not fflags:
+            if raw is not frames[-1]:
+                raise ValueError("frames after the final frame")
+            if delivered != count:
+                raise ValueError("delivered differs from declared")
+            break
+    else:
+        raise ValueError("sequence never terminates")
+    rop,rkind,rmap,rstatus,rseq,rbody,rflags = parse_frame(reply)
+    if (rop,rmap,rseq) != (op,mapping,seq) or rkind != 1 or rflags:
+        raise ValueError("reply does not close the sequence")
+    if struct.unpack("<H", rbody)[0] != count:
+        raise ValueError("written count differs from delivered")
+    return count
+
+
+class BulkReview(unittest.TestCase):
+    """Fixtures for the bulk transfer amendment (section 3)."""
+
+    def test_caps(self):
+        request = frame(4,0,1)
+        self.assertEqual(check(request), (4,0,1))
+        reply = frame(4,0,1,struct.pack("<I",1),kind=1)
+        self.assertEqual(parse_frame(reply)[5], struct.pack("<I",1))
+        check(reply, (4,0,1))
+        # A classic server refuses the opcode it does not know; the
+        # client reads that error reply as "classic mode".
+        refusal = frame(4,0,1,kind=2,status=0x57)
+        check(refusal, (4,0,1))
+        with self.assertRaises(ValueError):
+            check(frame(4,1,1))         # CAPS is session scope
+
+    def test_bulk_read_crossing_frames(self):
+        data = (bytes(range(256)) * 8)[:2000]
+        request = frame(0x12,1,2,struct.pack("<IIH",7,0,2000))
+        frames = [frame(0x12,1,2,data[i:i+512],kind=1,
+                        flags=1 if i + 512 < 2000 else 0)
+                  for i in range(0, 2000, 512)]
+        self.assertEqual(check_bulk_read(request, frames), ("ok", 2000))
+
+    def test_bulk_read_short_exact_and_eof(self):
+        request = frame(0x12,1,2,struct.pack("<IIH",7,0,32768))
+        short = [frame(0x12,1,2,b"a"*512,kind=1,flags=1),
+                 frame(0x12,1,2,b"b"*100,kind=1)]
+        self.assertEqual(check_bulk_read(request, short), ("ok", 612))
+        exact = [frame(0x12,1,2,b"a"*512,kind=1,flags=1),
+                 frame(0x12,1,2,b"b"*512,kind=1)]
+        request = frame(0x12,1,2,struct.pack("<IIH",7,0,1024))
+        self.assertEqual(check_bulk_read(request, exact), ("ok", 1024))
+        eof = [frame(0x12,1,2,kind=1)]
+        request = frame(0x12,1,2,struct.pack("<IIH",7,0,1000))
+        self.assertEqual(check_bulk_read(request, eof), ("ok", 0))
+
+    def test_bulk_read_mid_sequence_error(self):
+        request = frame(0x12,1,2,struct.pack("<IIH",7,0,8192))
+        frames = [frame(0x12,1,2,b"a"*512,kind=1,flags=1),
+                  frame(0x12,1,2,kind=2,status=0x1e)]
+        self.assertEqual(check_bulk_read(request, frames),
+                         ("error", 0x1e, 512))
+
+    def test_bulk_write_and_single_reply(self):
+        data = (bytes(range(256)) * 8)[:2000]
+        first = frame(0x13,1,3,
+                      struct.pack("<IIH",7,0,2000) + data[:502], flags=1)
+        rest, pos = [], 502
+        while pos < 2000:
+            chunk = data[pos:pos+512]
+            pos += len(chunk)
+            rest.append(frame(0x13,1,3,chunk,
+                              flags=1 if pos < 2000 else 0))
+        reply = frame(0x13,1,3,struct.pack("<H",2000),kind=1)
+        self.assertEqual(check_bulk_write([first]+rest, reply), 2000)
+
+    def test_bulk_framing_errors(self):
+        request = frame(0x12,1,2,struct.pack("<IIH",7,0,2000))
+        good = frame(0x12,1,2,b"a"*512,kind=1,flags=1)
+        cases = [
+            # MORE the session never negotiated
+            (request, [good], False),
+            # non-final frame short of 512 bytes
+            (request, [frame(0x12,1,2,b"a"*300,kind=1,flags=1)], True),
+            # sequence overrunning the declared count
+            (request, [good]*4 + [frame(0x12,1,2,b"a"*512,kind=1)], True),
+            # frames after the final frame
+            (request, [frame(0x12,1,2,b"a"*10,kind=1),
+                       frame(0x12,1,2,kind=1)], True),
+            # a reply for another request inside the sequence
+            (request, [frame(0x12,1,9,b"a"*512,kind=1,flags=1)], True),
+        ]
+        for req, frames, negotiated in cases:
+            with self.assertRaises(ValueError):
+                check_bulk_read(req, frames, negotiated=negotiated)
+        # MORE on an opcode that is never bulk-eligible
+        with self.assertRaises(ValueError):
+            check_bulk_read(frame(0x12,1,2,struct.pack("<IIH",7,0,2000)),
+                            [frame(0x16,1,2,b"a"*512,kind=1,flags=1)])
+        # write: delivered total short of the declared count
+        first = frame(0x13,1,3,struct.pack("<IIH",7,0,2000) + b"a"*502,
+                      flags=1)
+        reply = frame(0x13,1,3,struct.pack("<H",2000),kind=1)
+        with self.assertRaises(ValueError):
+            check_bulk_write([first, frame(0x13,1,3,b"a"*50)], reply)
+        # write: a MORE frame that is not a full frame
+        with self.assertRaises(ValueError):
+            check_bulk_write([first, frame(0x13,1,3,b"a"*50,flags=1)],
+                             reply)
 
 
 if __name__ == "__main__":
