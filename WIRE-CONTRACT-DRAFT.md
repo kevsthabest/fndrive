@@ -120,7 +120,8 @@ FNSTACK transfers. One outstanding request globally.
 | 6 | 2 | Status zero except error, then §5 code |
 | 8 | 4 | Request ID, starts at 1, increments by 1, no wrap |
 | 12 | 2 | Body length 0–512 |
-| 14 | 2 | Reserved zero |
+| 14 | 1 | Flags: zero in classic mode; bulk amendment bit 0 = MORE, bits 1–7 zero |
+| 15 | 1 | Reserved zero |
 
 Reply echoes opcode, mapping ID and request ID. Attach returns its
 new ID in the body. Reset numbering only on a fresh authenticated
@@ -129,6 +130,36 @@ Reject wrong IDs, unknown versions, invalid lengths, truncated frames,
 reserved bits, trailing fields and impossible reply counts. Close on
 framing errors. All errors have empty bodies. Empty read success means
 EOF, never denial. No unsolicited frames.
+
+**Bulk transfer amendment (owner-ratified 2026-12-23):** a session may
+negotiate multi-frame bulk transfer for DREAD and DWRITE. After the
+DRIVE transition and before the first ATTACH, the client may send CAPS
+(op 04, session scope, empty body). A success reply carries caps:d;
+bit 0 (BULK) means the server accepts bulk sequences this session.
+Any other outcome — error reply, close, timeout — means classic mode:
+header byte 14 stays zero and every rule below stays off. In bulk mode
+byte 14 is Flags (bit 0 = MORE, bits 1–7 zero); byte 15 stays reserved
+zero. A bulk DREAD (count 1–32768) is answered by a sequence of success
+frames echoing opcode, mapping and request ID: every frame but the
+last has MORE set and carries exactly 512 data bytes; the last has
+MORE clear and carries the remainder, 0–512 bytes. A short read ends
+the sequence early under the same rule, and an empty MORE-clear frame
+is EOF exactly as in classic mode. A bulk DWRITE sends its data the
+same way — request frames with MORE set but the last — and the server
+replies once (written:u, the total committed) after the final frame;
+delivered bytes must equal the declared count. An error frame bearing
+the sequence's request ID may replace the remainder of a bulk reply at
+any point; the client discards the partial transfer and returns that
+error, per the §5 read rule. MORE on any other opcode, MORE without
+negotiated BULK, a non-final bulk frame that is not exactly 512 data
+bytes, or a write sequence whose delivered bytes differ from its
+declared count is a framing error and closes the stream. A bulk
+sequence is the single outstanding request. Frame bodies never exceed
+512 bytes, and no buffer sized by the classic limits changes. DSECTOR
+is not bulk-eligible under this amendment. Basis: hardware measurement
+2026-12-23 — CD file reads sustained ~19 KB/s (10,308 DREADs, 92% at
+the 502-byte cap, ~25 ms per round trip) while the same stack streams
+104–126 KB/s for bulk clients; the cap, not the stack, is the ceiling.
 
 ## 4. Operations
 
@@ -150,6 +181,7 @@ session. Offsets are bytes. Reject overflow before touching data.
 | 01 | ATTACH | alias:S | id:b, writable:b, hidden:d, label:S |
 | 02 | DETACH | – | – |
 | 03 | HEALTH | – | exact 125-byte RC8 200 H1 line including CRLF |
+| 04 | CAPS | – | caps:d (bulk amendment, §3) |
 | 10 | DOPEN | access:b, P | h, M |
 | 11 | DCREATE | access:b, action:b, attr:b, P | h, M, taken:b |
 | 12 | DREAD | h, offset:d, count:u | 0..count raw bytes |
@@ -207,7 +239,9 @@ Access 0 read, 1 write, 2 read/write. DCREATE action uses DOS extended
 open bits: low nibble 0 fail, 1 open, 2 truncate if present, high
 nibble 0 fail or 1 create if absent. Reject other bits and impossible
 actions. Taken 1 opened, 2 created, 3 replaced. DREAD count 1–502.
-DWRITE count 0–502. Zero means set length to offset, including extension
+DWRITE count 0–502. In bulk mode (bulk amendment, §3) DREAD count is
+1–32768 and a nonzero DWRITE count is 1–32768; a zero-count DWRITE
+keeps its classic meaning and never carries MORE. Zero means set length to offset, including extension
 with zeroes. A nonzero short write returns its actual committed prefix.
 No-progress disk full returns an error. Each chunk is independent.
 After earlier completed chunks report only confirmed progress. Retry

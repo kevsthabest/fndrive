@@ -2709,5 +2709,23 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   end.** Known cosmetic gap: the server's per-op audit tracing covers
   DREAD only — DSECTOR/DCDINFO emit no audit lines (ATTACH/DETACH do);
   add op tracing there if Phase 3 audio work needs the visibility.
+- **Bulk transfer amendment ratified (owner, 2026-12-23).** Hardware
+  measurement after the SWAT run: CD file reads sustained ~19 KB/s
+  (10,308 DREADs, 92% at the 502-byte cap, ~25 ms per round trip);
+  file workspaces in the same session ran the same pace, while bulk
+  clients on the same stack stream 104–126 KB/s — the per-request cap,
+  not the stack, is the ceiling. The owner chose multi-frame bulk over
+  raising the frame cap (which would have grown the resident buffer
+  ~3.6 KB and broken the SPEC §5.2 12 KB budget). Contract text landed
+  in `WIRE-CONTRACT-DRAFT.md` §3/§4: CAPS (op 04) negotiation, MORE
+  flag at header byte 14, DREAD/DWRITE counts to 32768 as frame
+  sequences under one request ID, mid-sequence error rule, framing-error
+  closes; frame bodies stay ≤512 and no classic-sized buffer changes.
+  Implementation claimed for the DOS/server build seat on branch
+  `feat/bulk-transfer` (server CAPS + bulk DREAD/DWRITE; client CAPS
+  negotiation with classic fallback + streaming bulk read/write;
+  conformance fixtures + suites). Review and hardware re-measurement
+  (same SWAT read pattern, target: sustained reads well above the
+  23–26 KB/s band) gate the merge.
 
 
