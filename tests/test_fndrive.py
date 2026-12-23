@@ -193,7 +193,7 @@ class Dos:
             if ah == 0xD7:
                 self._fnstack()
                 return
-            if ah == 0x11:
+            if ah in (0x11, 0x15):
                 self._dispatch_via_ivt(0x2F)
                 return
             raise AssertionError(f"unmocked INT 2Fh AH={ah:02X}")

@@ -2631,3 +2631,36 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   tail DREAD slices byte-exact; DCREATE -> ERR_WRITE_PROTECTED.
 - Remaining for Phase 2: the DOS-side MSCDEX personality (Part 2) — the
   DynaBook end-to-end CD test waits on it.
+
+### Phase 2 Part 2 — DOS-side MSCDEX built and offline-verified (Neon, 2026-12-23)
+
+- Branch `feat/phase2-dos-mscdex` (draft PR #3): implements the DOS-side
+  MSCDEX personality (`SPEC.md §6.2`) in `src/fndrive.asm` against the
+  ratified `0x1E DSECTOR` / `0x1F DCDINFO` wire contract:
+  - `FNDRIVE MAP <alias> <letter>: CD` (`PV_MAP_CD` `0xF6`, keeping `PV_MAP`
+    `0xF1` 10-byte ABI unchanged): attaches via `OP_ATTACH`, fetches and caches
+    disc geometry/TOC via `OP_DCDINFO` (`0x1F`), cleanly detaches if the alias
+    is not a CD workspace, and refreshes CD metadata on `PV_RECONNECT`.
+  - `INT 2Fh AH=15h`: `1500h` (count + first CD letter), `1501h` (device list
+    pointing to synthetic `FNCD0001` header), `1508h` (absolute 2048-byte
+    sector read via `OP_DSECTOR` in `502 B` chunks with paragraph
+    normalization), `150Bh` (is-CD check, `BX=ADADh`), `150Ch` (version `2.23`
+    / `BX=0217h`), `150Dh` (drive letters), and `1510h` raw device-driver
+    request dispatcher:
+    - `03h` IOCTL Input: `00h` (dev hdr), `01h` (head HSG/MSF), `06h` (status
+      `0200h`), `07h` (sector size `2048`), `08h` (volume size), `09h` (media
+      changed `0FFh` -> `01h`, re-armed on `UNMAP`+`MAP`), `0Ah` (TOC header),
+      `0Bh` (track info), `0Ch` (Q-channel).
+    - `80h` READ LONG (HSG + Red Book MSF, cooked 2048 B), `82h` PREFETCH,
+      `83h` SEEK (HSG + MSF), plus `84h`/`85h`/`88h` Phase 3 audio hook stubs
+      returning `8103h`.
+  - Private stack trimmed from `1,536 -> 896 B` (still >4x the `<200 B` max
+    chain) so the combined Phase 1+2 resident image stays inside the `12 KB`
+    budget (`FNDRIVE.COM` `16,918 B`, SHA-256 `4824df33b89ee9b7...`, resident
+    `<= 12,288 B`).
+- Offline verification (each suite run standalone, zero order-dependence):
+  `test_iso9660.py` 5/5, `test_drive_server.py` 29/29, `test_mscdex.py` 1/1
+  (15 end-to-end Unicorn checks against real `DriveServer`), `test_fndrive.py`
+  17/17 — **52/52 PASS**. Hardware DynaBook qualification (Phase 2 CD title
+  install/play from letter) remains next.
+

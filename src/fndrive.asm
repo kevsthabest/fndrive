@@ -69,6 +69,8 @@ OP_DREN         equ 1Ah
 OP_DDEL         equ 1Bh
 OP_DATTR        equ 1Ch
 OP_DFREE        equ 1Dh
+OP_DSECTOR      equ 1Eh         ; Phase 2 CD raw 2048-byte sector slice
+OP_DCDINFO      equ 1Fh         ; Phase 2 CD geometry & TOC metadata
 
 ; DOS error codes carried on the wire (contract section 5)
 ERR_NOTFOUND    equ 02h
@@ -96,12 +98,17 @@ PV_UNMAP        equ 0F2h        ; DL = letter (0 = A)
 PV_STATUS       equ 0F3h        ; ES:DI -> status block (see below)
 PV_UNLOAD       equ 0F4h        ; validate + stop owning
 PV_RECONNECT    equ 0F5h        ; drop session, re-attach all letters
+PV_MAP_CD       equ 0F6h        ; DS:SI -> {alias ASCIIZ[9], letter} (Phase 2 CD)
 PV_SIG_BX       equ 4644h       ; 'FD'
 PV_SIG_CX       equ 5256h       ; 'RV'
 
 MAX_MAP         equ 4           ; letters per session (contract section 1)
 MAX_HANDLES     equ 16          ; open files across all letters
 MAP_STRIDE      equ 176         ; mapping record size (see map_table)
+MAP_FLAG_CDS    equ 01h         ; CDS published by us
+MAP_FLAG_CD     equ 02h         ; Phase 2 CD-ROM personality
+MAP_FLAG_CHG    equ 04h         ; media changed (cleared on IOCTL 09h read)
+CD_STRIDE       equ 24          ; per-slot CD geometry/TOC cache
 HND_STRIDE      equ 12          ; handle record size (see hnd_table)
 CHUNK           equ 502         ; max DREAD/DWRITE payload per frame
 TICKS_DAY       equ 1800B0h     ; BIOS tick wrap (0040:006C modulus)
@@ -223,6 +230,31 @@ progress_calls  dw 0
 ;        save covers +0..+79 which spans both)
 map_table       times MAX_MAP * MAP_STRIDE db 0FFh
 
+; Phase 2 CD-ROM per-slot metadata (MAX_MAP * CD_STRIDE = 96 bytes):
+;   +0   total_sectors (dword)
+;   +4   leadout_lba   (dword)
+;   +8   head_lba      (dword, updated by SEEK / READ LONG)
+;   +12  track1_lba    (dword)
+;   +16  first_track   (byte)
+;   +17  last_track    (byte)
+;   +18  track1_adr    (byte, 0x14 for Mode 1 data track)
+;   +19  reserved      (byte)
+;   +20  pad           (dword)
+cd_table        times MAX_MAP * CD_STRIDE db 0
+
+; Synthetic DOS CD-ROM character device header returned by 1501h / IOCTL 00h.
+cd_dev_hdr:
+        dd      0FFFFFFFFh              ; next device driver
+        dw      0C800h                  ; char device, IOCTL, open/close, removable
+        dw      cd_dev_stub             ; strategy routine
+        dw      cd_dev_stub             ; interrupt routine
+        db      'FNCD0001'              ; 8-byte device name
+        dw      0                       ; reserved
+        db      0                       ; drive letter (0 = assigned by MSCDEX)
+        db      1                       ; number of units
+cd_dev_stub:
+        retf
+
 ; Open-handle table: MAX_HANDLES records of HND_STRIDE bytes.
 ;   +0   SFT segment (0 = free)
 ;   +2   SFT offset
@@ -234,12 +266,12 @@ hnd_table       times MAX_HANDLES * HND_STRIDE db 0
 
 ; Private stack. Redirector entry switches here so the caller's
 ; stack (often a game's) is never consumed by the session engine.
-; The deepest chain (dispatch -> read/write -> xact -> transport ->
-; budget -> ticks) needs well under 200 bytes; 1536 leaves margin
-; while keeping the resident image inside the 12 KB budget.
+; The deepest chain (dispatch -> read/write/mscdex -> xact -> transport ->
+; budget -> ticks) needs well under 200 bytes; 896 leaves >4x margin
+; while keeping the Phase 1+2 resident image inside the 12 KB budget.
 handler_busy    db 0
 caller_eax      dd 0
-stack_area      times 1536 db 0
+stack_area      times 896 db 0
 stack_top:
 
 saved_sp        dw 0            ; kept adjacent: saved_sp/saved_ss
@@ -274,7 +306,40 @@ FR_FLAGS        equ 24
 int2f_handler:
         cmp     ah, 11h
         je      .redir
+        cmp     ah, 15h
+        je      .mscdex
         jmp     far [cs:old_int2f]
+.mscdex:
+        cmp     byte [cs:unloaded], 0
+        jne     .chain
+        cli
+        cmp     byte [cs:handler_busy], 0
+        jne     .chain
+        mov     byte [cs:handler_busy], 1
+        mov     [cs:caller_eax], eax
+        cld
+        pusha
+        push    ds
+        push    es
+        mov     [cs:saved_ss], ss
+        mov     [cs:saved_sp], sp
+        call    frame_capture
+        push    cs
+        pop     ds
+        mov     ss, [cs:resident_psp]
+        mov     sp, stack_top
+        sti
+        call    mscdex_dispatch
+        cli
+        call    frame_writeback
+        mov     ss, [cs:saved_ss]
+        mov     sp, [cs:saved_sp]
+        pop     es
+        pop     ds
+        mov     eax, [cs:caller_eax]
+        mov     byte [cs:handler_busy], 0
+        popa
+        iret
 .redir:
         cmp     byte [cs:unloaded], 0
         jne     .chain
@@ -2889,6 +2954,8 @@ private_dispatch:
         je      pv_unload
         cmp     al, PV_RECONNECT
         je      pv_reconnect
+        cmp     al, PV_MAP_CD
+        je      pv_map_cd
         mov     ax, ERR_INVALID
         call    frame_set_error
         ret
@@ -3017,8 +3084,13 @@ cds_write_path:
         pop     bx
         ret
 
-; pv_map: caller block at FR_DS:FR_SI = {alias ASCIIZ[9], letter}.
+; pv_map / pv_map_cd: caller block at FR_DS:FR_SI = {alias ASCIIZ[9], letter}.
+pv_map_cd:
+        mov     byte [pv_map_mode], 1
+        jmp     pv_map_common
 pv_map:
+        mov     byte [pv_map_mode], 0
+pv_map_common:
         ; read the caller's block into a resident scratch. SI is
         ; fetched while DS still names the resident segment: the
         ; FRGET macros read frame_copy through DS, so loading the
@@ -3058,6 +3130,7 @@ pv_map:
         push    bx
         push    di
         push    si
+        mov     byte [bx+3], 0          ; clear flags (CDS/CD/CHG)
         ; alias -> record +8, label -> record +17
         lea     di, [bx+8]
         mov     si, pv_block
@@ -3090,6 +3163,12 @@ pv_map:
         pop     bx
         call    attach_one
         jc      .fail
+        cmp     byte [pv_map_mode], 0
+        je      .publish
+        call    attach_cd_info
+        jc      .cd_fail
+        or      byte [bx+3], MAP_FLAG_CD | MAP_FLAG_CHG
+.publish:
         ; publish: locate + save the CDS, write the path, claim it
         push    bx
         mov     al, [pv_block+9]
@@ -3104,6 +3183,19 @@ pv_map:
         FRPUT   FR_AX, ax
         call    frame_set_ok
         ret
+.cd_fail:
+        push    ax
+        ; Detach the non-CD mapping we just attached so no server slot leaks.
+        mov     al, OP_DETACH
+        mov     ah, [bx+1]
+        xor     cx, cx
+        mov     dx, BUDGET_CLEAN
+        mov     word [rx_target_seg], 0
+        mov     word [rx_target_off], rx_body
+        call    xact
+        pop     ax
+        call    frame_set_error
+        ret
 .fail_pop:
         pop     bx
         call    frame_set_error
@@ -3117,6 +3209,7 @@ pv_map:
         ret
 
 pv_block        times 10 db 0
+pv_map_mode     db 0
 
 ; pv_unmap: letter in FR_DX low byte (BX carries the signature).
 pv_unmap:
@@ -3325,6 +3418,15 @@ pv_reconnect:
         push    bx
         push    cx
         call    attach_one
+        jc      .rec_done
+        test    byte [bx+3], MAP_FLAG_CD
+        jz      .rec_ok
+        call    attach_cd_info
+        jc      .rec_done
+        or      byte [bx+3], MAP_FLAG_CHG
+.rec_ok:
+        clc
+.rec_done:
         pop     cx
         pop     bx
         jc      .fail
@@ -3338,6 +3440,606 @@ pv_reconnect:
 .fail:
         call    frame_set_error
         ret
+
+; ===========================================================================
+; Phase 2 CD-ROM personality — MSCDEX (INT 2Fh AH=15h) & AX=1510h dispatcher
+; ===========================================================================
+
+cd_req_off      dw 0
+cd_req_seg      dw 0
+cd_dst_off      dw 0
+cd_dst_seg      dw 0
+cd_lba          dd 0
+cd_sec_cnt      dw 0
+cd_sec_off      dw 0
+cd_sec_chunk    dw 0
+
+; cd_slot_ptr: BX = map_table record -> DI = matching cd_table record.
+cd_slot_ptr:
+        push    ax
+        push    cx
+        push    dx
+        mov     ax, bx
+        sub     ax, map_table
+        xor     dx, dx
+        mov     cx, MAP_STRIDE
+        div     cx
+        mov     cx, CD_STRIDE
+        mul     cx
+        add     ax, cd_table
+        mov     di, ax
+        pop     dx
+        pop     cx
+        pop     ax
+        ret
+
+; attach_cd_info: BX = map record ([bx+1] = server mapping ID).
+; Queries OP_DCDINFO (0x1F) and populates cd_table[slot]. CF=1 + AX on error.
+attach_cd_info:
+        push    bx
+        push    cx
+        push    dx
+        push    si
+        push    di
+        mov     word [rx_target_seg], 0
+        mov     word [rx_target_off], rx_body
+        mov     al, OP_DCDINFO
+        mov     ah, [bx+1]
+        mov     si, body_buf
+        xor     cx, cx
+        mov     dx, BUDGET_XACT
+        call    xact
+        jc      .out
+        cmp     word [rx_hdr+12], 17
+        jb      .bad
+        call    cd_slot_ptr
+        mov     eax, [rx_body+0]
+        mov     [di+0], eax             ; total_sectors
+        mov     eax, [rx_body+6]
+        mov     [di+4], eax             ; leadout_lba
+        mov     dword [di+8], 0         ; head_lba = 0
+        mov     eax, [rx_body+13]
+        mov     [di+12], eax            ; track1_lba
+        mov     al, [rx_body+4]
+        mov     [di+16], al             ; first_track
+        mov     al, [rx_body+5]
+        mov     [di+17], al             ; last_track
+        mov     al, [rx_body+12]
+        mov     [di+18], al             ; track1_adr_ctrl
+        mov     byte [di+19], 0
+        clc
+        jmp     .out
+.bad:
+        mov     ax, ERR_GENERAL
+        stc
+.out:
+        pop     di
+        pop     si
+        pop     dx
+        pop     cx
+        pop     bx
+        ret
+
+; cd_count: returns CX = number of mapped CD slots, AL = lowest CD letter (0FFh if none).
+cd_count:
+        push    bx
+        push    dx
+        xor     cx, cx
+        mov     dl, 0FFh
+        mov     bx, map_table
+        mov     dh, MAX_MAP
+.loop:
+        mov     al, [bx]
+        cmp     al, 0FFh
+        je      .next
+        test    byte [bx+3], MAP_FLAG_CD
+        jz      .next
+        inc     cx
+        cmp     al, dl
+        jae     .next
+        mov     dl, al
+.next:
+        add     bx, MAP_STRIDE
+        dec     dh
+        jnz     .loop
+        mov     al, dl
+        pop     dx
+        pop     bx
+        ret
+
+; find_cd_map: AL = drive letter (0..25).
+; Returns CF=0, BX = map record, DI = cd_table record if CD; else CF=1.
+find_cd_map:
+        call    find_map
+        jc      .no
+        test    byte [bx+3], MAP_FLAG_CD
+        jz      .no
+        call    cd_slot_ptr
+        clc
+        ret
+.no:
+        stc
+        ret
+
+; lba_to_msf: EAX = LBA -> EAX = Red Book MSF packed LE [FF, SS, MM, 00].
+lba_to_msf:
+        push    ebx
+        push    ecx
+        push    edx
+        add     eax, 150
+        xor     edx, edx
+        mov     ecx, 75
+        div     ecx
+        mov     bl, dl                  ; F = (LBA + 150) % 75
+        xor     edx, edx
+        mov     ecx, 60
+        div     ecx                     ; AL = M, DL = S
+        shl     eax, 16
+        mov     ah, dl                  ; SS
+        mov     al, bl                  ; FF
+        pop     edx
+        pop     ecx
+        pop     ebx
+        ret
+
+; msf_to_lba: EAX = Red Book MSF [FF, SS, MM, 00] -> EAX = LBA, CF=0 (CF=1 if invalid).
+msf_to_lba:
+        push    ebx
+        push    ecx
+        mov     bl, al                  ; F
+        mov     bh, ah                  ; S
+        cmp     bl, 75
+        jae     .bad
+        cmp     bh, 60
+        jae     .bad
+        shr     eax, 16
+        movzx   eax, al                 ; M
+        imul    eax, eax, 60
+        movzx   ecx, bh
+        add     eax, ecx
+        imul    eax, eax, 75
+        movzx   ecx, bl
+        add     eax, ecx
+        sub     eax, 150
+        jc      .bad
+        clc
+        jmp     .out
+.bad:
+        stc
+.out:
+        pop     ecx
+        pop     ebx
+        ret
+
+; cd_read_sector: BX = map record, DI = cd_table record, EAX = LBA,
+; [cd_dst_seg]:[cd_dst_off] = destination buffer (advanced by 2048 bytes on success).
+; Returns CF=0 on success, CF=1 + AX = DOS error on failure.
+cd_read_sector:
+        push    ebx
+        push    ecx
+        push    edx
+        push    esi
+        push    edi
+        cmp     byte [sess_state], 1
+        jne     .not_ready
+        cmp     eax, [di+0]             ; LBA < total_sectors?
+        jae     .bad_seek
+        mov     [cd_lba], eax
+        mov     word [cd_sec_off], 0
+.slice:
+        mov     ax, 2048
+        sub     ax, [cd_sec_off]
+        jz      .done
+        cmp     ax, CHUNK
+        jbe     .cnt_ok
+        mov     ax, CHUNK
+.cnt_ok:
+        mov     [cd_sec_chunk], ax
+        ; Normalize cd_dst_seg:cd_dst_off so offset + chunk never wraps 64 KB.
+        mov     dx, [cd_dst_off]
+        mov     cx, dx
+        shr     dx, 4
+        add     [cd_dst_seg], dx
+        and     cx, 0Fh
+        mov     [cd_dst_off], cx
+        ; Build 8-byte OP_DSECTOR body: lba:d, offset:u, count:u
+        mov     eax, [cd_lba]
+        mov     [body_buf+0], eax
+        mov     ax, [cd_sec_off]
+        mov     [body_buf+4], ax
+        mov     ax, [cd_sec_chunk]
+        mov     [body_buf+6], ax
+        mov     ax, [cd_dst_seg]
+        mov     [rx_target_seg], ax
+        mov     ax, [cd_dst_off]
+        mov     [rx_target_off], ax
+        mov     al, OP_DSECTOR
+        mov     ah, [bx+1]
+        mov     si, body_buf
+        mov     cx, 8
+        mov     dx, BUDGET_XACT
+        call    xact
+        jc      .err
+        mov     ax, [cd_sec_chunk]
+        cmp     [rx_hdr+12], ax
+        jne     .read_fault
+        add     [cd_dst_off], ax
+        add     [cd_sec_off], ax
+        jmp     .slice
+.done:
+        mov     eax, [cd_lba]
+        clc
+        jmp     .out
+.not_ready:
+        mov     ax, ERR_NOTREADY
+        stc
+        jmp     .out
+.bad_seek:
+        mov     ax, ERR_SEEK
+        stc
+        jmp     .out
+.read_fault:
+        mov     ax, ERR_READFAULT
+        stc
+        jmp     .out
+.err:
+        stc
+.out:
+        mov     word [rx_target_seg], 0
+        mov     word [rx_target_off], rx_body
+        pop     edi
+        pop     esi
+        pop     edx
+        pop     ecx
+        pop     ebx
+        ret
+
+; mscdex_dispatch: INT 2Fh AH=15h handler on the private stack.
+mscdex_dispatch:
+        FRGET   ax, FR_AX
+        cmp     al, 00h
+        je      .fn_00
+        cmp     al, 01h
+        je      .fn_01
+        cmp     al, 08h
+        je      .fn_08
+        cmp     al, 0Bh
+        je      .fn_0b
+        cmp     al, 0Ch
+        je      .fn_0c
+        cmp     al, 0Dh
+        je      .fn_0d
+        cmp     al, 10h
+        je      .fn_10
+        jmp     chain_onward
+
+; 1500h: Installation check -> BX = CD count, CX = first CD letter (0=A).
+.fn_00:
+        call    cd_count
+        test    cx, cx
+        jz      .chain
+        FRPUT   FR_BX, cx
+        xor     ah, ah
+        FRPUT   FR_CX, ax
+        ret
+
+; 1501h: Get CD-ROM drive device list -> ES:BX array of (subunit:b, off:w, seg:w).
+.fn_01:
+        call    cd_count
+        test    cx, cx
+        jz      .chain
+        FRGET   es, FR_ES
+        FRGET   di, FR_BX
+        mov     bx, map_table
+        xor     dl, dl                  ; subunit = slot index 0..3
+        mov     cx, MAX_MAP
+.f01_loop:
+        cmp     byte [bx], 0FFh
+        je      .f01_next
+        test    byte [bx+3], MAP_FLAG_CD
+        jz      .f01_next
+        mov     [es:di], dl
+        mov     word [es:di+1], cd_dev_hdr
+        mov     ax, [resident_psp]
+        mov     [es:di+3], ax
+        add     di, 5
+.f01_next:
+        add     bx, MAP_STRIDE
+        inc     dl
+        loop    .f01_loop
+        ret
+
+; 150Bh: CD-ROM drive check -> CX = drive; BX = ADADh, AX = ADADh if CD else 0.
+.fn_0b:
+        call    cd_count
+        test    cx, cx
+        jz      .chain
+        mov     ax, 0ADADh
+        FRPUT   FR_BX, ax
+        FRGET   cx, FR_CX
+        mov     al, cl
+        call    find_cd_map
+        jc      .f0b_no
+        mov     ax, 0ADADh
+        FRPUT   FR_AX, ax
+        ret
+.f0b_no:
+        xor     ax, ax
+        FRPUT   FR_AX, ax
+        ret
+
+; 150Ch: MSCDEX version -> BX = 0217h (2.23).
+.fn_0c:
+        call    cd_count
+        test    cx, cx
+        jz      .chain
+        mov     ax, 0217h
+        FRPUT   FR_BX, ax
+        ret
+
+; 150Dh: Get CD-ROM drive letters -> ES:BX byte array of drive numbers (0=A).
+.fn_0d:
+        call    cd_count
+        test    cx, cx
+        jz      .chain
+        FRGET   es, FR_ES
+        FRGET   di, FR_BX
+        mov     bx, map_table
+        mov     cx, MAX_MAP
+.f0d_loop:
+        mov     al, [bx]
+        cmp     al, 0FFh
+        je      .f0d_next
+        test    byte [bx+3], MAP_FLAG_CD
+        jz      .f0d_next
+        mov     [es:di], al
+        inc     di
+.f0d_next:
+        add     bx, MAP_STRIDE
+        loop    .f0d_loop
+        ret
+
+; 1508h: Absolute disk read -> CX=drive, SI:DI=start LBA, DX=count, ES:BX=buf.
+.fn_08:
+        FRGET   cx, FR_CX
+        mov     al, cl
+        call    find_cd_map
+        jc      .chain
+        FRGET   ax, FR_ES
+        mov     [cd_dst_seg], ax
+        FRGET   ax, FR_BX
+        mov     [cd_dst_off], ax
+        FRGET   cx, FR_DX               ; sector count
+        mov     [cd_sec_cnt], cx
+        FRGET   ax, FR_SI               ; LBA high word
+        shl     eax, 16
+        FRGET   ax, FR_DI               ; LBA low word
+.f08_loop:
+        cmp     word [cd_sec_cnt], 0
+        je      .f08_ok
+        call    cd_read_sector
+        jc      .f08_err
+        inc     eax
+        mov     [di+8], eax             ; update head_lba
+        dec     word [cd_sec_cnt]
+        jmp     .f08_loop
+.f08_ok:
+        call    frame_set_ok
+        ret
+.f08_err:
+        call    frame_set_error
+        ret
+
+.chain:
+        jmp     chain_onward
+
+; 1510h: Send device driver request (SPEC §6.2).
+; CX = drive letter (0=A), ES:BX -> DOS device driver request header.
+.fn_10:
+        FRGET   cx, FR_CX
+        mov     al, cl
+        call    find_cd_map
+        jc      .chain
+        FRGET   ax, FR_ES
+        mov     [cd_req_seg], ax
+        FRGET   ax, FR_BX
+        mov     [cd_req_off], ax
+        mov     es, [cd_req_seg]
+        mov     si, [cd_req_off]
+        mov     al, [es:si+2]           ; request command code
+        cmp     al, 03h                 ; IOCTL Input
+        je      .req_ioctl_in
+        cmp     al, 80h                 ; READ LONG
+        je      .req_read_long
+        cmp     al, 82h                 ; READ LONG PREFETCH
+        je      .req_done_ok
+        cmp     al, 83h                 ; SEEK
+        je      .req_seek
+        cmp     al, 84h                 ; PLAY AUDIO (Phase 3 hook)
+        je      .req_phase3_audio
+        cmp     al, 85h                 ; STOP AUDIO (Phase 3 hook)
+        je      .req_phase3_audio
+        cmp     al, 88h                 ; RESUME AUDIO (Phase 3 hook)
+        je      .req_phase3_audio
+.req_phase3_audio:
+.req_unknown:
+        mov     ax, 8103h               ; Done | Error | Unknown command
+        jmp     .req_finish
+
+.req_done_ok:
+        mov     ax, 0100h               ; Done
+.req_finish:
+        mov     es, [cd_req_seg]
+        mov     si, [cd_req_off]
+        mov     [es:si+3], ax
+        call    frame_set_ok
+        ret
+
+; --- 1510h cmd 03h: IOCTL Input ---
+.req_ioctl_in:
+        ; Control block far pointer at req[+0Eh] (off) / req[+10h] (seg).
+        mov     ax, [es:si+0Eh]
+        mov     dx, [es:si+10h]
+        mov     es, dx
+        mov     si, ax                  ; ES:SI -> IOCTL control block
+        mov     al, [es:si]             ; IOCTL subfunction code
+        cmp     al, 00h                 ; Return Device Header Address
+        je      .io_00
+        cmp     al, 01h                 ; Location of Head
+        je      .io_01
+        cmp     al, 06h                 ; Device Status
+        je      .io_06
+        cmp     al, 07h                 ; Return Sector Size
+        je      .io_07
+        cmp     al, 08h                 ; Return Volume Size
+        je      .io_08
+        cmp     al, 09h                 ; Media Changed
+        je      .io_09
+        cmp     al, 0Ah                 ; Audio Disc Info (TOC header)
+        je      .io_0a
+        cmp     al, 0Bh                 ; Audio Track Info
+        je      .io_0b
+        cmp     al, 0Ch                 ; Audio Q-Channel Info
+        je      .io_0c
+        jmp     .req_unknown
+
+.io_00:
+        mov     word [es:si+1], cd_dev_hdr
+        mov     ax, [resident_psp]
+        mov     [es:si+3], ax
+        jmp     .req_done_ok
+
+.io_01:
+        mov     eax, [di+8]             ; head_lba
+        cmp     byte [es:si+1], 0       ; 0 = HSG, 1 = Red Book MSF
+        je      .io_01_store
+        cmp     byte [es:si+1], 1
+        jne     .req_unknown
+        call    lba_to_msf
+.io_01_store:
+        mov     [es:si+2], eax
+        jmp     .req_done_ok
+
+.io_06:
+        ; Bit 9 (0200h): supports HSG & Red Book addressing; cooked data, door closed.
+        mov     dword [es:si+1], 00000200h
+        jmp     .req_done_ok
+
+.io_07:
+        cmp     byte [es:si+1], 0       ; mode 0 = cooked 2048 B
+        jne     .req_unknown
+        mov     word [es:si+2], 2048
+        jmp     .req_done_ok
+
+.io_08:
+        mov     eax, [di+0]             ; total_sectors
+        mov     [es:si+1], eax
+        jmp     .req_done_ok
+
+.io_09:
+        test    byte [bx+3], MAP_FLAG_CHG
+        jz      .io_09_same
+        and     byte [bx+3], ~MAP_FLAG_CHG
+        mov     byte [es:si+1], 0FFh    ; media changed
+        jmp     .req_done_ok
+.io_09_same:
+        mov     byte [es:si+1], 01h     ; media unchanged
+        jmp     .req_done_ok
+
+.io_0a:
+        mov     al, [di+16]             ; first_track
+        mov     [es:si+1], al
+        mov     al, [di+17]             ; last_track
+        mov     [es:si+2], al
+        mov     eax, [di+4]             ; leadout_lba -> Red Book MSF
+        call    lba_to_msf
+        mov     [es:si+3], eax
+        jmp     .req_done_ok
+
+.io_0b:
+        mov     al, [es:si+1]           ; requested track number
+        cmp     al, [di+16]             ; matches track 1?
+        jne     .io_bad_track
+        mov     eax, [di+12]            ; track1_lba -> Red Book MSF
+        call    lba_to_msf
+        mov     [es:si+2], eax
+        mov     al, [di+18]             ; track1_adr_ctrl (0x14)
+        mov     [es:si+6], al
+        jmp     .req_done_ok
+.io_bad_track:
+        mov     ax, 8108h               ; Done | Error | Sector/track not found
+        jmp     .req_finish
+
+.io_0c:
+        mov     al, [di+18]             ; adr_ctrl
+        mov     [es:si+1], al
+        mov     al, [di+16]             ; track number (1)
+        mov     [es:si+2], al
+        mov     byte [es:si+3], 1       ; point/index = 1
+        mov     eax, [di+8]             ; head_lba -> MSF for track-rel and disc-abs
+        call    lba_to_msf              ; AL=F, AH=S, EAX[23:16]=M
+        mov     [es:si+6], al           ; rel F
+        mov     [es:si+5], ah           ; rel S
+        mov     [es:si+10], al          ; abs F
+        mov     [es:si+9], ah           ; abs S
+        shr     eax, 16
+        mov     [es:si+4], al           ; rel M
+        mov     byte [es:si+7], 0       ; zero byte
+        mov     [es:si+8], al           ; abs M
+        jmp     .req_done_ok
+
+; --- 1510h cmd 80h: READ LONG ---
+.req_read_long:
+        cmp     byte [es:si+18h], 0     ; read mode 0 = cooked 2048 B only
+        jne     .req_unknown
+        mov     ax, [es:si+0Eh]
+        mov     [cd_dst_off], ax
+        mov     ax, [es:si+10h]
+        mov     [cd_dst_seg], ax
+        mov     ax, [es:si+12h]
+        mov     [cd_sec_cnt], ax
+        mov     eax, [es:si+14h]        ; start sector (HSG or Red Book MSF)
+        mov     dl, [es:si+0Dh]         ; addressing mode
+        cmp     dl, 0
+        je      .rl_lba_ok
+        cmp     dl, 1
+        jne     .req_unknown
+        call    msf_to_lba
+        jc      .req_bad_sec
+.rl_lba_ok:
+        cmp     word [cd_sec_cnt], 0
+        je      .req_done_ok
+        call    cd_read_sector
+        jc      .rl_err
+        inc     eax
+        mov     [di+8], eax             ; advance head_lba
+        dec     word [cd_sec_cnt]
+        jmp     .rl_lba_ok
+.rl_err:
+        cmp     ax, ERR_SEEK
+        je      .req_bad_sec
+        mov     ax, 810Bh               ; Done | Error | Read fault
+        jmp     .req_finish
+
+; --- 1510h cmd 83h: SEEK ---
+.req_seek:
+        mov     eax, [es:si+14h]        ; target sector (HSG or Red Book MSF)
+        mov     dl, [es:si+0Dh]         ; addressing mode
+        cmp     dl, 0
+        je      .sk_lba_ok
+        cmp     dl, 1
+        jne     .req_unknown
+        call    msf_to_lba
+        jc      .req_bad_sec
+.sk_lba_ok:
+        cmp     eax, [di+0]             ; LBA < total_sectors?
+        jae     .req_bad_sec
+        mov     [di+8], eax             ; head_lba = LBA
+        jmp     .req_done_ok
+
+.req_bad_sec:
+        mov     ax, 8108h               ; Done | Error | Sector not found
+        jmp     .req_finish
 
 ; ===========================================================================
 ; Transient front end. Everything below resident_end is discarded
@@ -4119,9 +4821,22 @@ cmd_map:
         ja      usage_exit
         sub     al, 'A'
         mov     [pv_block+9], al
+        mov     dx, 1100h + PV_MAP
+        ; optional third token: "CD" selects Phase 2 MSCDEX personality
+        call    skip_spaces
+        mov     di, tok_buf
+        call    get_token
+        cmp     byte [tok_buf], 0
+        je      .do_map
+        cmp     word [tok_buf], 'CD'
+        jne     usage_exit
+        cmp     byte [tok_buf+2], 0
+        jne     usage_exit
+        mov     dx, 1100h + PV_MAP_CD
+.do_map:
         ; issue the private call
         mov     si, pv_block
-        mov     ax, 1100h + PV_MAP
+        mov     ax, dx
         mov     bx, PV_SIG_BX
         mov     cx, PV_SIG_CX
         int     2Fh
