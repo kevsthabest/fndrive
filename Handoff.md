@@ -2764,3 +2764,26 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   on C:\SIERRA is the first check) and the resident environment.
   Note: the Dec 17 precedent (JemmEx exception 06 + MCB corruption,
   first_mcb=0292) matches run 3's signature exactly.
+- **Bulk GPF investigation — follow-up, run 5 (2026-12-23 evening).**
+  Classic BK6 client + restored Phase 2 server again, this time with
+  the installed game's only post-config state file renamed away via
+  FNAGENTD beforehand: `C:\SIERRA\SWATDOS\SWAT.DAT` (6 bytes
+  `00 00 00 00 01 00`, written 17:16 during the successful first play)
+  is now `SWAT.DA0`. SWAT crashed the same way. Audit log: 209
+  DREADs, 72,787 B, all <=502, died ~5 s into loading while streaming
+  the same resource file, reads stopping at offset ~2,915,653 (run 4
+  stopped at ~2,906,457 — the load dies at a consistent point across
+  builds). Directory inspection adds two exclusions: no game file was
+  modified by any crashed launch, and `RESOURCE.CFG` (17:15,
+  installer-written: VESA.DRV, MIDNONE.DRV, DACBLAST.DRV, all
+  resources on Q:) predates the successful play, so the config is not
+  the delta either. **Conclusion: installed-game file state is now
+  also excluded.** Every FNDRIVE-side and game-side variable has been
+  excluded with evidence; the remaining suspects are the resident
+  environment of the evening boots vs the afternoon boot, and the
+  DOS/4GW-init arena corruption pattern whose Dec 17 precedent
+  (JemmEx 06 + MCB chain corruption, first_mcb=0292) matches run 3
+  exactly. Next discriminators on record: (1) boot-lottery check —
+  one more cold boot, unchanged BK6 setup, launch SWAT (the Dec 17
+  incident was intermittent); (2) if it crashes again, a bare-profile
+  resident split in the FNIPX-proven style.
