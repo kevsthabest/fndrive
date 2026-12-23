@@ -1502,8 +1502,21 @@ xact_bulk_read:
         ; impossible reply count (contract section 3).
         movzx   eax, cx
         add     eax, [bulk_total]
-        movzx   edx, word [io_chunk]
-        cmp     eax, edx
+        ; DIAGNOSTIC (register-preservation A/B): this comparison was
+        ; `movzx edx, word [io_chunk]` + `cmp eax, edx`, which zeroed
+        ; EDX bits 31-16 -- and the handler's outer frame restores
+        ; only DX, so the clobber leaked to the DOS caller on every
+        ; bulk read. The operands are bounded (io_chunk <= 32768,
+        ; bulk_total + cx <= 33280), so the 16-bit compare in DX/AX
+        ; is exact and EDX's upper half is never written. The three
+        ; NOPs keep the region at its original 18 bytes: this build
+        ; must stay size-identical to b838c27d so the hardware A/B
+        ; isolates register preservation from code placement.
+        mov     dx, [io_chunk]
+        cmp     ax, dx
+        nop
+        nop
+        nop
         ja      .framing_dead
         test    cx, cx
         jz      .frame_done
@@ -1513,14 +1526,29 @@ xact_bulk_read:
         ; 0..15, so no FNSTACK call can carry out of the segment
         ; no matter how large the whole transfer is.
         push    cx
-        mov     eax, [bulk_total]
-        movzx   edx, word [rx_target_off]
-        add     eax, edx
+        ; DIAGNOSTIC (register-preservation A/B): the canonical
+        ; destination sum was computed through EDX (`movzx edx, word
+        ; [rx_target_off]` + `add eax, edx`), zeroing EDX bits 31-16
+        ; the same way as the length check above. bulk_total <=
+        ; 32768 and rx_target_off is canonical (0..15), so the sum
+        ; fits 16 bits exactly and AX alone carries it; the shr and
+        ; segment add below only ever consumed AX. Seven NOPs keep
+        ; the region at its original 29 bytes (size-neutral
+        ; diagnostic, see the length check above).
+        mov     ax, word [bulk_total]
+        add     ax, [rx_target_off]
         mov     di, ax
         and     di, 0Fh
-        shr     eax, 4
+        shr     ax, 4
         add     ax, [rx_target_seg]
         mov     es, ax
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
         call    tcp_recv_exact
         pop     cx
         jc      .transport_dead

@@ -2793,5 +2793,38 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   extender's own stub data, and the Option 6 resident mix
   (JemmEx/VSBHDA) that the harness does not emulate. The
   regression file stands as the guard for both suspects.
+- **Register-preservation defect found in the bulk read engine;
+  size-neutral diagnostic built (2026-12-23).** An external review
+  (independently reproduced here) found a third suspect the GPF
+  hunt did not test: `xact_bulk_read` saves only DX (`push dx` /
+  `pop dx`) but executes `movzx edx, word [io_chunk]` and
+  `movzx edx, word [rx_target_off]`, zeroing EDX bits 31-16. The
+  redirector handler's outer frame preserves EAX in full but the
+  other registers only as 16-bit PUSHA/POPA halves, so the clobber
+  leaks to DOS callers on every bulk read (activation threshold
+  exactly 503 bytes, the first bulk size). Data and counts were
+  always correct, which is why the data-path batteries passed.
+  New guard: `tests/test_register_preservation.py` seeds
+  EDX=DEAD006C before AX=1108h reads of 1/13/502/503/8192/32768
+  plus a mixed sequence — on `b838c27d` it fails at exactly 503+
+  with EDX=0000006C and passes at <=502. **Diagnostic build:** only
+  the two implicated read-side regions changed, to bounded 16-bit
+  arithmetic (io_chunk <= 32768; bulk_total + frame <= 33280;
+  rx_target_off canonical 0..15, so both sums are exact in AX/DX),
+  NOP-padded to the original region lengths. The bulk WRITE engine
+  is deliberately unchanged (it has the same class of defect in
+  ECX/EDX) — it is the control for the hardware A/B. Result:
+  `FNDRIVE.COM` 16,972 B, resident 12,256 B (766 paragraphs) —
+  byte-size and resident identical to `b838c27d`; SHA-256
+  `7b9e47a3f346cbe21033aa16547ff6797297ef6e59e8898821802963e4ce7342`;
+  byte diff vs `b838c27d` confined to 0x11F9..0x1201 and
+  0x1209..0x1224 (the two regions). Suites, each standalone:
+  iso9660 5/5, drive_server 34/34, mscdex 2/2, fndrive 20/20,
+  wire_review 12/12, bulk_regression 9/9, register_preservation
+  7/7. This is a diagnostic, NOT the production correction (the
+  production fix is `push edx`/`pop edx` in the read engine and
+  ECX/EDX preservation in the write engine); it exists so one
+  hardware run can isolate upper-EDX preservation from code
+  placement. Not merged, not deployed.
 
 
