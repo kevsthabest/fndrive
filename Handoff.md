@@ -2631,3 +2631,68 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   tail DREAD slices byte-exact; DCREATE -> ERR_WRITE_PROTECTED.
 - Remaining for Phase 2: the DOS-side MSCDEX personality (Part 2) — the
   DynaBook end-to-end CD test waits on it.
+
+### Phase 2 Part 2 — DOS-side MSCDEX built and offline-verified (Neon, 2026-12-23)
+
+- Branch `feat/phase2-dos-mscdex` (draft PR #3): implements the DOS-side
+  MSCDEX personality (`SPEC.md §6.2`) in `src/fndrive.asm` against the
+  ratified `0x1E DSECTOR` / `0x1F DCDINFO` wire contract:
+  - `FNDRIVE MAP <alias> <letter>: CD` (`PV_MAP_CD` `0xF6`, keeping `PV_MAP`
+    `0xF1` 10-byte ABI unchanged): attaches via `OP_ATTACH`, fetches and caches
+    disc geometry/TOC via `OP_DCDINFO` (`0x1F`), cleanly detaches if the alias
+    is not a CD workspace, and refreshes CD metadata on `PV_RECONNECT`.
+  - `INT 2Fh AH=15h`: `1500h` (count + first CD letter), `1501h` (device list
+    pointing to synthetic `FNCD0001` header), `1508h` (absolute 2048-byte
+    sector read via `OP_DSECTOR` in `502 B` chunks with paragraph
+    normalization), `150Bh` (is-CD check, `BX=ADADh`), `150Ch` (version `2.23`
+    / `BX=0217h`), `150Dh` (drive letters), and `1510h` raw device-driver
+    request dispatcher:
+    - `03h` IOCTL Input: `00h` (dev hdr), `01h` (head HSG/MSF), `06h` (status
+      `0200h`), `07h` (sector size `2048`), `08h` (volume size), `09h` (media
+      changed `0FFh` -> `01h`, re-armed on `UNMAP`+`MAP`), `0Ah` (TOC header),
+      `0Bh` (track info), `0Ch` (Q-channel).
+    - `80h` READ LONG (HSG + Red Book MSF, cooked 2048 B), `82h` PREFETCH,
+      `83h` SEEK (HSG + MSF), plus `84h`/`85h`/`88h` Phase 3 audio hook stubs
+      returning `8103h`.
+  - Private stack trimmed from `1,536 -> 896 B` (still >4x the `<200 B` max
+    chain) so the combined Phase 1+2 resident image stays inside the `12 KB`
+    budget (`FNDRIVE.COM` `16,968 B`, resident `<= 12,288 B`; local NASM
+    2.16.01 build SHA-256 `a81caa330258048ecdfe2563e1b519f98bdb6769ed9eaafb28afa8938d2d852f`;
+    pinned NASM 2.16.03 staging hash, recorded by the pinned 2.16.03 seat
+    at the PR #3 re-review PASS (2026-12-23): `FNDRIVE.COM` `16,968 B`,
+    SHA-256 `3996493719f91592a8867babeb563ac831256a0fb98b5ee9f0a0cdcfa20075e1`
+    — pre-fix `5a1e469` was `f9e7d0cafffd925d...` under 2.16.03 vs
+    `4824df33...` under 2.16.01).
+- Review fix pass applied on PR #3:
+  1. Q-channel IOCTL `0Ch` now encodes track number and relative/absolute
+     MSF fields in Red Book packed BCD (`byte_to_bcd` via `AAM`); test oracle
+     in `tests/test_mscdex.py` updated to assert BCD at LBA 20 (`00:02:20` ->
+     `0x20`) and LBA 925 (`00:14:25` -> `0x00, 0x14, 0x25`).
+  2. `pv_reconnect` now treats `attach_cd_info` failure as non-fatal once
+     `attach_one` succeeds, zeroing stale `cd_table[slot]` and still asserting
+     `MAP_FLAG_CHG` so IOCTL `09h` reports media changed (`0FFh`).
+  3. Dropped unused `MAP_FLAG_CDS` constant.
+- Accepted risks / Phase 2 design decisions (logged from PR #3 review):
+  - `1500h`/`150Bh`/`150Ch`/`150Dh` deliberately chain onward while `cd_count == 0`
+    to protect any real MSCDEX chained below (MSCDEX becomes visible on first CD MAP).
+  - `1508h`/`1510h` for a non-CD letter chain onward rather than synthesizing
+    CF/error or writing a done bit when no handler sits below.
+  - `1501h` writes the map-slot index as subunit while the shared `FNCD0001`
+    header reports `units = 1`.
+  - IOCTL `06h` omits the prefetch capability bit (`0080h`) even though `82h`
+    PREFETCH succeeds; IOCTL `07h` raw-mode (mode 1) returns `8103h`.
+  - Session-down during `80h` READ LONG maps to `810Bh` (read fault) rather
+    than `8102h` (drive not ready).
+  - Q-channel relative MSF equals absolute MSF (valid for track 1 at LBA 0;
+    must subtract track start in Phase 3 multi-track).
+  - `stack_area` `896 B` rests on instruction-level estimate (~80–120 B); add
+    a Unicorn high-water canary before Phase 3 deepens the call chain.
+  - `AH=15h` chain paths reach the previous handler with `IF=0` (inherited
+    `AH=11h` pattern).
+- Offline verification (each suite run standalone, zero order-dependence):
+  `test_iso9660.py` 5/5, `test_drive_server.py` 29/29, `test_mscdex.py` 2/2
+  (end-to-end MSCDEX + >=10 s BCD Q-channel + non-fatal RECONNECT CD refresh),
+  `test_fndrive.py` 17/17 — **53/53 PASS**. Hardware DynaBook qualification
+  (Phase 2 CD title install/play from letter) remains next.
+
+
