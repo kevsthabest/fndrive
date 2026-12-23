@@ -5,6 +5,7 @@ Parses Primary Volume Descriptors and directory trees from standard
 the existing Phase 1 D* verbs and raw 2048-byte sectors over DSECTOR.
 """
 
+from collections import OrderedDict
 import os
 import struct
 import threading
@@ -13,10 +14,16 @@ from pathlib import Path
 ISO_SECTOR_SIZE = 2048
 PVD_START_LBA = 16
 PVD_SCAN_LIMIT = 32
+MAX_ISO_DIR_BYTES = 1024 * 1024  # 1 MiB (512 sectors) cap per directory extent
+MAX_DIR_CACHE = 128
 
 ATTR_READONLY = 0x01
 ATTR_HIDDEN = 0x02
 ATTR_DIRECTORY = 0x10
+
+
+class IsoFormatError(OSError):
+    """Malformed or out-of-bounds ISO 9660 on-disc metadata."""
 
 
 def iso_datetime_to_fat(raw):
@@ -32,7 +39,11 @@ def iso_datetime_to_fat(raw):
     if year < 1980 or not (1 <= month <= 12) or not (1 <= day <= 31):
         return 0, (1 << 5) | 1
     year = min(year, 2107)
-    fat_time = ((min(hour, 23) & 0x1F) << 11) | ((min(minute, 59) & 0x3F) << 5) | ((min(second, 59) // 2) & 0x1F)
+    fat_time = (
+        ((min(hour, 23) & 0x1F) << 11)
+        | ((min(minute, 59) & 0x3F) << 5)
+        | ((min(second, 59) // 2) & 0x1F)
+    )
     fat_date = (((year - 1980) & 0x7F) << 9) | ((month & 0x0F) << 5) | (day & 0x1F)
     return fat_time, fat_date
 
@@ -42,7 +53,10 @@ def _clean_iso_name(raw_id, is_dir):
 
     Strips the ';version' suffix (e.g. 'README.TXT;1' -> 'README.TXT')
     and any trailing dot left on extensionless files ('DOOM.;1' -> 'DOOM').
+    Returns None if the identifier contains path separators or control bytes.
     """
+    if any(b < 0x20 or b == 0x7F or b in (ord("/"), ord("\\")) for b in raw_id):
+        return None
     try:
         name = raw_id.decode("ascii")
     except UnicodeDecodeError:
@@ -53,6 +67,8 @@ def _clean_iso_name(raw_id, is_dir):
             name = name[:semi]
         if name.endswith("."):
             name = name[:-1]
+    if not name or "/" in name or "\\" in name:
+        return None
     return name
 
 
@@ -87,26 +103,29 @@ def _parse_dir_record(buf, offset):
     """Parse one ISO 9660 directory record at `offset`.
 
     Returns `(rec_len, entry_or_none)` where `entry_or_none` is `None` for
-    the special '.' (0x00) and '..' (0x01) records.
+    the special '.' (0x00) and '..' (0x01) records or screened unsafe names.
+    Raises `IsoFormatError` on truncated or structurally invalid records.
     """
     rec_len = buf[offset]
     if rec_len == 0:
         return 0, None
     if rec_len < 34 or offset + rec_len > len(buf):
-        raise ValueError("truncated ISO 9660 directory record")
+        raise IsoFormatError("truncated ISO 9660 directory record")
     lba = struct.unpack_from("<I", buf, offset + 2)[0]
     size = struct.unpack_from("<I", buf, offset + 10)[0]
     fat_time, fat_date = iso_datetime_to_fat(buf[offset + 18 : offset + 25])
     flags = buf[offset + 25]
     id_len = buf[offset + 32]
     if 33 + id_len > rec_len:
-        raise ValueError("ISO 9660 directory record identifier exceeds record length")
+        raise IsoFormatError("ISO 9660 directory record identifier exceeds record length")
     raw_id = buf[offset + 33 : offset + 33 + id_len]
     if raw_id in (b"\x00", b"\x01"):
         return rec_len, None
     is_dir = bool(flags & 0x02)
     is_hidden = bool(flags & 0x01)
     name = _clean_iso_name(raw_id, is_dir)
+    if name is None:
+        return rec_len, None
     return rec_len, IsoEntry(name, lba, size, is_dir, is_hidden, fat_time, fat_date)
 
 
@@ -118,12 +137,13 @@ class IsoImage:
         self._lock = threading.Lock()
         self.file_size = os.path.getsize(self.path)
         if self.file_size < (PVD_START_LBA + 1) * ISO_SECTOR_SIZE:
-            raise ValueError(f"ISO image too small: {self.path}")
+            raise IsoFormatError(f"ISO image too small: {self.path}")
 
         self.volume_id = ""
         self.total_sectors = 0
+        self.image_bytes = 0
         self.root = None
-        self._dir_cache = {}
+        self._dir_cache = OrderedDict()
         self._parse_pvd()
 
     def _read_bytes(self, offset, count):
@@ -132,6 +152,16 @@ class IsoImage:
                 fh.seek(offset)
                 return fh.read(count)
 
+    def _validate_extent(self, lba, size, *, max_bytes=None):
+        if lba < 0 or size < 0:
+            raise IsoFormatError("negative ISO extent")
+        if max_bytes is not None and size > max_bytes:
+            raise IsoFormatError(f"ISO directory extent exceeds {max_bytes} B cap")
+        byte_off = lba * ISO_SECTOR_SIZE
+        if byte_off + size > self.image_bytes:
+            raise IsoFormatError("ISO extent exceeds image bounds")
+        return byte_off
+
     def _parse_pvd(self):
         pvd = None
         for lba in range(PVD_START_LBA, PVD_SCAN_LIMIT):
@@ -139,7 +169,7 @@ class IsoImage:
             if len(sec) < ISO_SECTOR_SIZE:
                 break
             if sec[1:6] != b"CD001" or sec[6] != 1:
-                raise ValueError("invalid ISO 9660 volume descriptor signature")
+                raise IsoFormatError("invalid ISO 9660 volume descriptor signature")
             vtype = sec[0]
             if vtype == 1:
                 pvd = sec
@@ -147,25 +177,34 @@ class IsoImage:
             if vtype == 255:
                 break
         if pvd is None:
-            raise ValueError("ISO 9660 Primary Volume Descriptor not found")
+            raise IsoFormatError("ISO 9660 Primary Volume Descriptor not found")
 
         block_size = struct.unpack_from("<H", pvd, 128)[0]
         if block_size != ISO_SECTOR_SIZE:
-            raise ValueError(f"unsupported ISO logical block size: {block_size}")
+            raise IsoFormatError(f"unsupported ISO logical block size: {block_size}")
 
         vol_sectors = struct.unpack_from("<I", pvd, 80)[0]
         max_file_sectors = self.file_size // ISO_SECTOR_SIZE
         self.total_sectors = min(vol_sectors, max_file_sectors)
         if self.total_sectors <= PVD_START_LBA:
-            raise ValueError("invalid ISO volume space size")
+            raise IsoFormatError("invalid ISO volume space size")
+        self.image_bytes = self.total_sectors * ISO_SECTOR_SIZE
 
+        # Preserve full stripped 32-byte PVD volume identifier (no silent truncation).
         raw_label = pvd[40:72].decode("ascii", errors="ignore").strip()
-        self.volume_id = raw_label[:11].strip()
+        self.volume_id = "".join(
+            ch for ch in raw_label if 0x20 <= ord(ch) < 0x7F and ch not in "/\\"
+        ).strip()
 
         # Root directory record lives at PVD offset 156..190 (34 bytes).
         root_rec = pvd[156:190]
+        if root_rec[0] < 34:
+            raise IsoFormatError("invalid ISO root directory record length")
         root_lba = struct.unpack_from("<I", root_rec, 2)[0]
         root_size = struct.unpack_from("<I", root_rec, 10)[0]
+        if root_size == 0:
+            raise IsoFormatError("empty ISO root directory extent")
+        self._validate_extent(root_lba, root_size, max_bytes=MAX_ISO_DIR_BYTES)
         fat_time, fat_date = iso_datetime_to_fat(root_rec[18:25])
         self.root = IsoEntry("", root_lba, root_size, True, False, fat_time, fat_date)
 
@@ -186,19 +225,29 @@ class IsoImage:
             return b""
         want = min(count, entry.size - offset)
         byte_off = entry.lba * ISO_SECTOR_SIZE + offset
-        if byte_off + want > self.file_size:
-            raise OSError("ISO file extent exceeds image size")
-        return self._read_bytes(byte_off, want)
+        if byte_off + want > self.image_bytes:
+            raise IsoFormatError("ISO file extent exceeds image bounds")
+        data = self._read_bytes(byte_off, want)
+        if len(data) != want:
+            raise OSError("short ISO file read")
+        return data
 
     def list_dir(self, dir_entry):
         if not dir_entry.is_dir:
             raise NotADirectoryError(dir_entry.name)
+        byte_off = self._validate_extent(
+            dir_entry.lba, dir_entry.size, max_bytes=MAX_ISO_DIR_BYTES
+        )
         key = (dir_entry.lba, dir_entry.size)
-        cached = self._dir_cache.get(key)
-        if cached is not None:
-            return cached
+        with self._lock:
+            cached = self._dir_cache.get(key)
+            if cached is not None:
+                self._dir_cache.move_to_end(key)
+                return cached
 
-        raw = self._read_bytes(dir_entry.lba * ISO_SECTOR_SIZE, dir_entry.size)
+        raw = self._read_bytes(byte_off, dir_entry.size)
+        if len(raw) != dir_entry.size:
+            raise IsoFormatError("short ISO directory extent read")
         entries = []
         pos = 0
         total = len(raw)
@@ -213,7 +262,11 @@ class IsoImage:
             if entry is not None:
                 entries.append(entry)
             pos += step
-        self._dir_cache[key] = entries
+        with self._lock:
+            self._dir_cache[key] = entries
+            self._dir_cache.move_to_end(key)
+            while len(self._dir_cache) > MAX_DIR_CACHE:
+                self._dir_cache.popitem(last=False)
         return entries
 
     def toc_info(self):

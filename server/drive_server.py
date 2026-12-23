@@ -38,14 +38,34 @@ import shutil
 import socket
 import struct
 import sys
+import importlib.util
 import threading
 import time
 from pathlib import Path
 
-try:
-    from .iso9660 import ISO_SECTOR_SIZE, IsoImage
-except ImportError:
-    from iso9660 import ISO_SECTOR_SIZE, IsoImage
+
+def _load_iso9660():
+    try:
+        from . import iso9660 as mod
+        return mod
+    except ImportError:
+        pass
+    try:
+        import iso9660 as mod
+        return mod
+    except ImportError:
+        pass
+    iso_path = Path(__file__).resolve().parent / "iso9660.py"
+    spec = importlib.util.spec_from_file_location("_fndrive_iso9660", iso_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_iso9660 = _load_iso9660()
+ISO_SECTOR_SIZE = _iso9660.ISO_SECTOR_SIZE
+IsoFormatError = _iso9660.IsoFormatError
+IsoImage = _iso9660.IsoImage
 
 # --- Contract constants (WIRE-CONTRACT-DRAFT.md sections 1-5) ---
 
@@ -359,14 +379,20 @@ class IsoWorkspace:
     """One CD-ROM alias backed by a read-only ISO 9660 image (SPEC §6.2)."""
 
     is_cd = True
+    MAX_ISO_DIRS = 4096
 
-    def __init__(self, alias, path, grants):
+    def __init__(self, alias, path, grants, *, iso=None):
         self.alias = alias
-        self.iso = IsoImage(path)
-        self.root = self.iso.path
+        self.root = Path(path).resolve()
         self.mode = "read"  # CD images are always read-only
         self.grants = set(grants)
-        self.label = self.iso.volume_id or alias
+        self.iso = iso
+        self.label = (iso.volume_id if iso is not None and iso.volume_id else alias)
+
+    def bind(self):
+        """Open a fresh IsoImage for one ATTACH mapping (allows live image swap)."""
+        iso = IsoImage(self.root)
+        return IsoWorkspace(self.alias, self.root, self.grants, iso=iso)
 
     def visible_entries(self, directory, oem):
         entries = self.iso.list_dir(directory)
@@ -384,13 +410,19 @@ class IsoWorkspace:
 
     def count_hidden(self, oem):
         total = 0
+        visited = set()
         stack = [self.iso.root]
         while stack:
             cur = stack.pop()
+            if cur.lba in visited:
+                continue
+            if len(visited) >= self.MAX_ISO_DIRS:
+                break
+            visited.add(cur.lba)
             visible, hidden = self.visible_entries(cur, oem)
             total += hidden
             for entry in visible:
-                if entry.is_dir:
+                if entry.is_dir and entry.lba not in visited:
                     stack.append(entry)
         return total
 
@@ -688,6 +720,9 @@ class Session:
             return handler(mapping_id, body), 0
         except DriveError as err:
             return b"", err.status
+        except IsoFormatError as exc:
+            self.server.audit(f"ISO_FORMAT op={opcode:02X} {exc}")
+            return b"", ERR_READ_FAULT
         except OSError as exc:
             self.server.audit(f"STORAGE op={opcode:02X} errno={exc.errno}")
             return b"", storage_error(exc, ERR_GENERAL).status
@@ -707,10 +742,16 @@ class Session:
             raise DriveError(ERR_DENIED)  # unknown or ungranted alias
         if len(self.mappings) >= 4:
             raise DriveError(ERR_TOO_MANY)
+        if workspace.is_cd:
+            try:
+                workspace = workspace.bind()
+            except (IsoFormatError, OSError) as exc:
+                self.server.audit(f"ATTACH_ISO_FAIL alias={alias} {type(exc).__name__}")
+                raise DriveError(ERR_READ_FAULT)
         new_id = next(i for i in range(1, 5) if i not in self.mappings)
         mapping = Mapping(new_id, workspace)
-        self.mappings[new_id] = mapping
         hidden = workspace.count_hidden(self.oem)
+        self.mappings[new_id] = mapping
         writable = 1 if self.writable(mapping) else 0
         self.server.audit(f"ATTACH role={self.role} alias={alias} "
                           f"mapping={new_id} writable={writable} cd={int(workspace.is_cd)}")

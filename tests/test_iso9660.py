@@ -358,6 +358,113 @@ class Iso9660Phase2Tests(unittest.TestCase):
         finally:
             c.close()
 
+    def test_full_32_byte_volume_label_and_unsafe_name_screening(self):
+        long_iso = Path(self.tmp.name) / "long_label.iso"
+        build_test_iso(long_iso, volume_id="DOOM_ULTIMATE_CDROM_95")
+        # Inject an unsafe entry containing '/' into the root directory sector.
+        raw = bytearray(long_iso.read_bytes())
+        root_off = 18 * ISO_SECTOR_SIZE
+        # Find the first zero byte in root directory to append a record.
+        pos = root_off
+        while raw[pos] != 0:
+            pos += raw[pos]
+        bad_rec = _dir_record(b"BAD/NAME;1", 20, 5)
+        raw[pos : pos + len(bad_rec)] = bad_rec
+        long_iso.write_bytes(raw)
+
+        iso = IsoImage(long_iso)
+        self.assertEqual(iso.volume_id, "DOOM_ULTIMATE_CDROM_95")
+        names = [e.name for e in iso.list_dir(iso.root)]
+        self.assertNotIn("BAD/NAME", names)
+
+    def test_cyclic_directory_does_not_loop(self):
+        cyc_iso = Path(self.tmp.name) / "cyclic.iso"
+        build_test_iso(cyc_iso, volume_id="CYCLICCD")
+        raw = bytearray(cyc_iso.read_bytes())
+        # Append a named directory in SUBDIR (LBA 19) pointing back to root (LBA 18).
+        sub_off = 19 * ISO_SECTOR_SIZE
+        pos = sub_off
+        while raw[pos] != 0:
+            pos += raw[pos]
+        loop_rec = _dir_record(b"LOOPBACK", 18, ISO_SECTOR_SIZE, flags=0x02)
+        raw[pos : pos + len(loop_rec)] = loop_rec
+        cyc_iso.write_bytes(raw)
+
+        ws = ds.IsoWorkspace("CYC", cyc_iso, ["publisher"]).bind()
+        oem = ds.OemNames(437)
+        # Must terminate cleanly and still count the 1 non-8.3 entry in root.
+        self.assertEqual(ws.count_hidden(oem), 1)
+
+    def test_malformed_record_and_oob_extent_return_dos_error_frame(self):
+        bad_iso = Path(self.tmp.name) / "malformed.iso"
+        build_test_iso(bad_iso, volume_id="BADISO")
+        raw = bytearray(bad_iso.read_bytes())
+        # Add two bad subdirectories in root (LBA 18):
+        # 1) OOBDIR pointing past image end
+        # 2) CORRUPT pointing to LBA 26 (which holds ASCII text, not valid dir records)
+        root_off = 18 * ISO_SECTOR_SIZE
+        pos = root_off
+        while raw[pos] != 0:
+            pos += raw[pos]
+        oob_rec = _dir_record(b"OOBDIR", 9999, ISO_SECTOR_SIZE, flags=0x02)
+        raw[pos : pos + len(oob_rec)] = oob_rec
+        pos += len(oob_rec)
+        # Corrupt LBA 26 with an invalid rec_len = 10 (< 34)
+        raw[26 * ISO_SECTOR_SIZE] = 10
+        corrupt_rec = _dir_record(b"CORRUPT", 26, ISO_SECTOR_SIZE, flags=0x02)
+        raw[pos : pos + len(corrupt_rec)] = corrupt_rec
+        bad_iso.write_bytes(raw)
+
+        # Register on a fresh server and verify neither drops the TCP connection.
+        srv = ds.DriveServer(
+            {
+                "listen": "127.0.0.1",
+                "port": 0,
+                "allow": ["127.0.0.1"],
+                "profiles": {"publisher": str(Path(self.tmp.name) / "publisher.key")},
+                "workspaces": {
+                    "BADISO": {"type": "iso", "path": str(bad_iso), "grants": ["publisher"]},
+                    "MISSING": {
+                        "type": "iso",
+                        "path": str(Path(self.tmp.name) / "does_not_exist.iso"),
+                        "grants": ["publisher"],
+                    },
+                    "GAMES": {
+                        "type": "dir",
+                        "path": str(self.folder),
+                        "mode": "write",
+                        "grants": ["publisher"],
+                    },
+                },
+            }
+        )
+        srv.start()
+        try:
+            port = srv._sock.getsockname()[1]
+            c = FrameClient(port, self.pub_key)
+            try:
+                # Server started cleanly despite MISSING ISO; GAMES still attaches.
+                kind, status, _ = c.call(ds.OP_ATTACH, 0, ds.pack_string("GAMES"))
+                self.assertEqual((kind, status), (ds.KIND_SUCCESS, 0))
+
+                # Missing ISO returns clean DOS error frame on ATTACH, connection stays alive.
+                kind, status, _ = c.call(ds.OP_ATTACH, 0, ds.pack_string("MISSING"))
+                self.assertEqual((kind, status), (ds.KIND_ERROR, ds.ERR_READ_FAULT))
+
+                # Malformed/OOB subdirectory causes ATTACH's count_hidden to return ERR_READ_FAULT
+                # cleanly without dropping the TCP stream.
+                kind, status, _ = c.call(ds.OP_ATTACH, 0, ds.pack_string("BADISO"))
+                self.assertEqual((kind, status), (ds.KIND_ERROR, ds.ERR_READ_FAULT))
+
+                # Connection is still alive and responsive after the error frames.
+                kind, status, body = c.call(ds.OP_HEALTH, 0)
+                self.assertEqual((kind, status), (ds.KIND_SUCCESS, 0))
+                self.assertTrue(body.startswith(b"200 H1 "))
+            finally:
+                c.close()
+        finally:
+            srv.stop()
+
 
 if __name__ == "__main__":
     unittest.main()
