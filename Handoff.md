@@ -2613,3 +2613,21 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   full stripped 32-byte PVD volume label, separator/control-byte screening on
   ISO identifiers, and loader-independent `iso9660.py` sibling import.
 
+### Real-image protocol qualification — PQSWAT1.iso (2026-12-23)
+
+- Merged server code (main `00805d4`) probed against a real disc image,
+  `PQSWAT1.iso` (Police Quest SWAT CD 1, 641,280,000 B) on the host, using
+  an in-process `DriveServer` + wire client (`C:\Users\kevst\fndrive-p2-test\`
+  on the host; production server untouched). **12/12 checks PASS.**
+- Disc facts: PVD volume id `VOLUME_ID`, 312,750 PVD sectors vs 313,125
+  file sectors (375 trailing pad sectors; the min-clamp handled it),
+  62 root entries, all 8.3-clean (ATTACH hidden=0, label=`VOLUME_ID`,
+  writable=0).
+- Wire evidence: DCDINFO geometry/track exact; DSECTOR byte-exact
+  reconstruction of sector 16 (PVD) and sector 718 (RESOURCE.AUD head);
+  out-of-range LBA -> ERR_SEEK, oversize slice -> ERR_INVALID; DFIND
+  returned all 62 root names; full DREAD of SIERRAH.EXE (836,040 B)
+  sha256-exact vs the raw extent; RESOURCE.AUD (100,826,901 B) head/mid/
+  tail DREAD slices byte-exact; DCREATE -> ERR_WRITE_PROTECTED.
+- Remaining for Phase 2: the DOS-side MSCDEX personality (Part 2) — the
+  DynaBook end-to-end CD test waits on it.
