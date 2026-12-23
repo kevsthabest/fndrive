@@ -2828,3 +2828,37 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   placement. Not merged, not deployed.
 
 
+- **Full register sweep (2026-12-23).** Motivated by the hardware
+  result: the diagnostic (EDX-preserving read engine) still crashed
+  SWAT on first launch in a reads-only session (server audit: 102
+  DREADs, zero writes), so either another register leaks in the
+  bulk path or the cause is elsewhere. New
+  `tests/test_register_sweep.py` rebuilds all three clients from
+  their commits with the pinned NASM (hashes asserted: bulk
+  `b838c27d`, diag `7b9e47a3`, classic `39964937`), seeds
+  EAX/EBX/ECX/EDX/ESI/EDI/EBP with nonzero-upper sentinels plus
+  DF, and runs AX=1108h reads (503/8192/32768) and AX=1109h writes
+  (503/8192) against the real server, comparing full 32 bits (CX
+  low = count and AX low are the legitimate return slots; CF/DF
+  checked in EFLAGS). Result — pattern identical at every size:
+  reads: bulk clobbers EDX only (DEAD006C -> 0000006C), diag
+  CLEAN on every register, classic CLEAN. Writes: bulk AND diag
+  clobber ECX upper (FACE---- -> 0000----) and EDX upper
+  (-> 0000006C) — the write engine the diagnostic deliberately
+  left untouched; classic CLEAN. EAX (incl. upper), EBX, ESI,
+  EDI, EBP and DF are preserved by all three builds on both
+  paths. Conclusion: on the read path — the only path the
+  crashing hardware session exercised — the diagnostic is
+  register-clean end to end, so a second register leak in the
+  bulk read engine is refuted within harness coverage (GP
+  registers + DF through the redirector interface). The write
+  engine's ECX/EDX clobber stands as a confirmed defect for the
+  production fix, but it cannot explain the SWAT crash. Remaining
+  candidates are the hardware-only ones already listed (real
+  FNSTACK/IRQ stack use, DOS/4GW transfer-buffer/extender
+  boundary, resident mix). Sweep suite: 8 passed / 7 failed —
+  the failures are exactly the known clobber cells (bulk read
+  EDX x3, bulk write ECX+EDX x2, diag write ECX+EDX x2); the
+  test asserts the contract, so it stays red on those cells
+  until the production fix lands. No client code changed in
+  this pass.
