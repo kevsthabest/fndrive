@@ -2729,3 +2729,38 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   23–26 KB/s band) gate the merge.
 
 
+- **Bulk GPF investigation — programme-level correction (2026-12-23
+  evening).** Four SWAT launches on the DynaBook, every session verified
+  against the server audit log on LAZYDOG:
+  1. ~17:59 — original bulk client `b838c27d` + bulk server: DOS/4GW
+     exception 0Dh at CS:IP `BF:000074F6` (photo). Session: bulk
+     negotiated, 195 DREADs, 337,180 B.
+  2. ~18:58 — size-neutral diagnostic client `7b9e47a3` (read path
+     register-clean under the full sentinel sweep) + bulk server:
+     JemmEx exception 06 (V86). Session: 102 DREADs, zero writes, bulk
+     active.
+  3. ~19:36 — same diagnostic client + server with CAPS returning 0
+     (classic negotiation, verified in the log: 482 DREADs, max count
+     502, zero bulk frames): JemmEx exception 06 at `0068:0000008E`,
+     "dos mem corrupt, first_mcb=0292", "PANIC: MCB chain corrupted -
+     System halted" (photos). DS=ES=0684; the MCB at 0683 is destroyed.
+  4. ~19:42 — classic Phase 2 client (BK6, `39964937`) + restored
+     Phase 2 server, the exact configuration that installed SWAT and
+     played it at ~17:13 the same day: DOS/4GW exception 0Dh at
+     `BF:000074F6` again (photo; register fingerprint ESP 6F8 /
+     ESI 132 / EDI 7310 / EBP 100 matches run 1's photo — two
+     independent photos, so the fault site is deterministic across
+     clients). Session: 190 DREADs, 63,591 B, all <=502.
+  **Conclusion: PR #4 (bulk client and bulk server) is EXONERATED as
+  the cause of the SWAT crashes** — run 4 reproduces the crash with
+  neither present, at a fault address identical to the bulk build's;
+  run 3 separately exonerates bulk execution itself. The EDX/ECX
+  upper-half register defects found in the bulk engines remain real
+  and must still be fixed before any merge, but they are not the SWAT
+  crash cause. PR #4 stays unmerged pending (a) the production
+  register fix and (b) a working bulk speed re-measurement once the
+  actual crash cause is found. Live suspects are now machine/game
+  state changed after the successful 17:13 run (installed-game state
+  on C:\SIERRA is the first check) and the resident environment.
+  Note: the Dec 17 precedent (JemmEx exception 06 + MCB corruption,
+  first_mcb=0292) matches run 3's signature exactly.
