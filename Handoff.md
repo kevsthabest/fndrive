@@ -2694,5 +2694,20 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   (end-to-end MSCDEX + >=10 s BCD Q-channel + non-fatal RECONNECT CD refresh),
   `test_fndrive.py` 17/17 — **53/53 PASS**. Hardware DynaBook qualification
   (Phase 2 CD title install/play from letter) remains next.
+- **PHASE 2 HARDWARE-QUALIFIED (2026-12-23, owner at the console).** PR #3
+  merged (`5f4e834`); merged server deployed to production on LAZYDOG
+  (Phase 1 copy kept as `drive_server.py.bak-phase1-20261223`, config as
+  `workspaces.json.bak-p2`) with workspace `SWATCD` (type iso ->
+  PQSWAT1.iso, all-profile grants); new client staged through the share
+  itself (`FNDRV_P2.COM`, on-machine SHA-256 = pinned `39964937...`) and
+  swapped in at the console (old binary kept as `FNDRIVE.BK5`). Owner ran:
+  RECONNECT -> swap -> UNLOAD -> LOAD -> `MAP SWATCD Q: CD` -> DIR/TYPE
+  PASS -> **Police Quest: SWAT installed from Q: and the game loaded**.
+  Server audit: `2026-12-23T17:13:15 ATTACH role=publisher alias=SWATCD
+  mapping=3 writable=0 cd=1`, followed by sustained DREAD traffic on
+  mapping 3 (file-path reads of the disc). **Phase 2 is complete end to
+  end.** Known cosmetic gap: the server's per-op audit tracing covers
+  DREAD only — DSECTOR/DCDINFO emit no audit lines (ATTACH/DETACH do);
+  add op tracing there if Phase 3 audio work needs the visibility.
 
 
