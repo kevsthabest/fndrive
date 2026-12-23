@@ -2727,5 +2727,37 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   conformance fixtures + suites). Review and hardware re-measurement
   (same SWAT read pattern, target: sustained reads well above the
   23–26 KB/s band) gate the merge.
+- **Bulk transfer implemented (2026-12-23, FNDRIVE seat — the owner
+  reassigned implementation to this seat the same day when the build
+  seat's usage ran out; branch `feat/bulk-transfer`, draft PR).**
+  Server: CAPS (op 04, BULK bit), bulk DREAD answered as a MORE frame
+  sequence (counts ≤ 502 keep the classic single-frame reply), bulk
+  DWRITE reassembled from its sequence with a single reply, and every
+  framing close the amendment lists (MORE unnegotiated, MORE on a
+  non-write request, a non-final frame that is not a full 512 bytes,
+  a write total that differs from its declared count). Classic
+  sessions are byte-for-byte unchanged. Client: CAPS negotiated once
+  per session inside `sess_establish` (so RECONNECT re-negotiates);
+  an error reply means classic mode, while a CAPS attempt that kills
+  the transport fails the establish — there is no classic mode on a
+  dead stream. Bulk reads stream reply frames straight into the
+  caller's buffer under one budget; bulk writes stream frames out of
+  it the same way; a mid-sequence error frame returns its status and
+  discards the partial transfer (§5 rule). Resident budget held by
+  construction, not by trimming: `tx_frame` is now the 16-byte header
+  only (bodies always streamed from the caller's buffer — a frame
+  was never one FNSTACK call anyway) and `rx_body` aliases
+  `body_buf` (a reply only arrives after the request body has been
+  sent, so the two never coexist). `FNDRIVE.COM` 16,972 B, SHA-256
+  `b838c27daddf5fa282747fdf72e58f8f77cd01396ee96a3dde6d001cc8875283`
+  (pinned NASM 2.16.03); resident 12,256 B ≤ 12,288 B (SPEC §5.2).
+  Suites, each standalone: iso9660 5/5, drive_server 34/34 (5 new
+  bulk tests incl. 32768-count sequences and every framing close),
+  mscdex 2/2, fndrive 20/20 (3 new: one-request-per-call bulk
+  read/write counted at the real server, CAPS-refusal classic
+  fallback via RECONNECT, mid-sequence error via a scripted peer),
+  wire_review 12/12 (6 new amendment fixtures); combined 73/73.
+  Remaining gates: this seat's separate firsthand review, then the
+  hardware re-measurement against the 19 KB/s baseline.
 
 
