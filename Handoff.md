@@ -2658,9 +2658,11 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
     chain) so the combined Phase 1+2 resident image stays inside the `12 KB`
     budget (`FNDRIVE.COM` `16,968 B`, resident `<= 12,288 B`; local NASM
     2.16.01 build SHA-256 `a81caa330258048ecdfe2563e1b519f98bdb6769ed9eaafb28afa8938d2d852f`;
-    pinned NASM 2.16.03 staging hash to be recorded from the pinned 2.16.03
-    seat after this fix pass — pre-fix `5a1e469` was `f9e7d0cafffd925d...`
-    under 2.16.03 vs `4824df33...` under 2.16.01).
+    pinned NASM 2.16.03 staging hash, recorded by the pinned 2.16.03 seat
+    at the PR #3 re-review PASS (2026-12-23): `FNDRIVE.COM` `16,968 B`,
+    SHA-256 `3996493719f91592a8867babeb563ac831256a0fb98b5ee9f0a0cdcfa20075e1`
+    — pre-fix `5a1e469` was `f9e7d0cafffd925d...` under 2.16.03 vs
+    `4824df33...` under 2.16.01).
 - Review fix pass applied on PR #3:
   1. Q-channel IOCTL `0Ch` now encodes track number and relative/absolute
      MSF fields in Red Book packed BCD (`byte_to_bcd` via `AAM`); test oracle
