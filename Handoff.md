@@ -2599,8 +2599,7 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   server side of `SPEC.md §6.2` (`server/iso9660.py`, `IsoWorkspace` in
   `server/drive_server.py`, offline unit/TCP tests in `tests/test_iso9660.py`).
   `FNDRIVE.COM` is untouched in this PR.
-- **Proposed wire amendment (awaiting owner ruling before DOS Phase 2 locks
-  onto these opcodes):**
+- **Wire amendment (owner-ratified 2026-12-23, on the PR #2 re-review PASS):**
   - `OP_DSECTOR` (`0x1E`, authorized by `SPEC.md §6.2`): reads `1..502` raw
     bytes at `offset` within 2048-byte sector `lba` (`offset + count <= 2048`).
   - `OP_DCDINFO` (`0x1F`, proposed new opcode for `SPEC.md §6.2` disc geometry
