@@ -2759,5 +2759,39 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   wire_review 12/12 (6 new amendment fixtures); combined 73/73.
   Remaining gates: this seat's separate firsthand review, then the
   hardware re-measurement against the 19 KB/s baseline.
+- **Hardware GPF hunt (2026-12-23, this branch).** The hardware
+  re-measurement ran SWAT on the bulk build: CAPS negotiated, bulk
+  reads flowed (31 reads of count 8192 in the server audit, session
+  healthy throughout), then the DOS/4GW game took exception 0Dh
+  ~20 s after the last bulk read. The classic build had run the
+  same game an hour earlier. Two suspects were hunted in the
+  harness (`tests/test_bulk_regression.py`, 9 tests): (1) bulk
+  streaming canonicalization at hostile DTA placements — segment-
+  end-exact, odd offsets, 16 bytes before the offset end, the
+  32768 maximum, an EOF mid-sequence, and the write mirror — all
+  byte-exact with canaries intact on both sides of the span and
+  every FNSTACK buffer inside one segment; (2) private-stack
+  depth — a high-water canary over `stack_area` (896 B) plus an
+  independent write-hook agree: the deepest bulk read, bulk write,
+  and classic read each disturb only the top 50 bytes, leaving
+  **846 bytes of headroom**, bulk no deeper than classic (the
+  harness FNSTACK consumes no guest stack; on hardware FNSTACK's
+  INT 2Fh service and IRQ nesting ride this stack too, as they
+  already did in classic mode). **Neither suspect reproduces; no
+  client change was made and the binary is unchanged**
+  (`b838c27d...`, 16,972 B, resident 12,256 B). The `rx_body` /
+  `body_buf` aliasing was also re-audited by hand: the invariant
+  (a reply starts only after the request body has been sent)
+  holds in `xact`, `xact_bulk_read`, and `xact_bulk_write`, the
+  line phase uses its own `line_buf`, CAPS sends an empty body,
+  and `attach_cd_info` receives into `rx_body` then copies fixed
+  fields — no path reads `body_buf` across a reply. Remaining
+  explanations sit outside what the harness can reproduce:
+  hardware-only stack consumers (real FNSTACK handler, NIC/timer
+  IRQ nesting during the longer single-transaction window),
+  DOS/4GW's real-mode transfer-buffer placement amid the
+  extender's own stub data, and the Option 6 resident mix
+  (JemmEx/VSBHDA) that the harness does not emulate. The
+  regression file stands as the guard for both suspects.
 
 
