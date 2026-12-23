@@ -926,6 +926,190 @@ def test_read_rejects_oversized_reply_before_dta_write(booted, monkeypatch):
     assert dos.uc.mem_read(lin(DTA_SEG, 0), 2) == b"--"
 
 
+def test_bulk_transfer_one_request_per_call(booted):
+    # Bulk amendment (contract section 3): with CAPS negotiated at
+    # LOAD, a 20,000-byte redirector read is ONE DREAD request of
+    # count 20000 whose reply frames stream into the DTA, and a
+    # 20,000-byte write is ONE DWRITE sequence — not forty 502-byte
+    # round trips each. The counters wrap the real server's verbs,
+    # so the counts below are the wire truth, not a client claim.
+    dos, server, workspace = booted
+    pattern = bytes((((i >> 9) ^ i) & 0xFF) for i in range(70_000))
+    (workspace["games"] / "BULK.BIN").write_bytes(pattern)
+    calls = []
+    orig_read = server.session_class.op_dread
+    orig_write = server.session_class.op_dwrite
+
+    def counting_read(self, mapping_id, body):
+        calls.append(("R", struct.unpack_from("<H", body, 8)[0]))
+        return orig_read(self, mapping_id, body)
+
+    def counting_write(self, mapping_id, body):
+        calls.append(("W", struct.unpack_from("<H", body, 8)[0]))
+        return orig_write(self, mapping_id, body)
+
+    server.session_class.op_dread = counting_read
+    server.session_class.op_dwrite = counting_write
+    try:
+        set_sda_name(dos, "N:\\BULK.BIN")
+        reset_sft(dos, mode=0)
+        dos.call_redirector(0x1116, es=SFT_SEG, di=0)
+        assert dos.get("EFLAGS") & 1 == 0, "open failed"
+        dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=20000)
+        assert dos.get("EFLAGS") & 1 == 0
+        assert dos.get("CX") == 20000
+        assert bytes(dos.uc.mem_read(lin(DTA_SEG, 0), 20000)) == \
+            pattern[:20000]
+        pos = struct.unpack_from(
+            "<I", bytes(dos.uc.mem_read(lin(SFT_SEG, 0x15), 4)))[0]
+        assert pos == 20000
+        dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+        set_sda_name(dos, "N:\\BULKW.BIN")
+        reset_sft(dos, mode=2)
+        dos.call_redirector(0x1117, es=SFT_SEG, di=0, cx=0)
+        assert dos.get("EFLAGS") & 1 == 0, "create failed"
+        dos.uc.mem_write(lin(DTA_SEG, 0), pattern[10000:30000])
+        dos.call_redirector(0x1109, es=SFT_SEG, di=0, cx=20000)
+        assert dos.get("EFLAGS") & 1 == 0
+        assert dos.get("CX") == 20000
+        dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+    finally:
+        server.session_class.op_dread = orig_read
+        server.session_class.op_dwrite = orig_write
+    assert (workspace["games"] / "BULKW.BIN").read_bytes() == \
+        pattern[10000:30000]
+    assert [n for op, n in calls if op == "R"] == [20000]
+    assert [n for op, n in calls if op == "W"] == [20000]
+
+
+def test_caps_refusal_falls_back_to_classic(booted, monkeypatch):
+    # The deployed Phase 1 server answers CAPS with an error reply
+    # (an opcode it does not know). The client must read that as
+    # classic mode: the session comes up, and a large read still
+    # works — as a run of <=502-byte requests, exactly as before.
+    dos, server, workspace = booted
+    pattern = bytes((((i >> 9) ^ i) & 0xFF) for i in range(70_000))
+    (workspace["games"] / "BULK.BIN").write_bytes(pattern)
+    DriveError = server.session_class.op_caps.__globals__["DriveError"]
+
+    def refuse_caps(self, mapping_id, body):
+        raise DriveError(0x57)
+
+    counts = []
+    orig_read = server.session_class.op_dread
+
+    def counting_read(self, mapping_id, body):
+        counts.append(struct.unpack_from("<H", body, 8)[0])
+        return orig_read(self, mapping_id, body)
+
+    monkeypatch.setattr(server.session_class, "op_caps", refuse_caps)
+    monkeypatch.setattr(server.session_class, "op_dread", counting_read)
+    dos.run_program(PROG2_SEG, " RECONNECT")
+    assert dos.exit_code == 0, dos.output
+    set_sda_name(dos, "N:\\BULK.BIN")
+    reset_sft(dos, mode=0)
+    dos.call_redirector(0x1116, es=SFT_SEG, di=0)
+    assert dos.get("EFLAGS") & 1 == 0, "open failed after fallback"
+    dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=5000)
+    assert dos.get("EFLAGS") & 1 == 0
+    assert dos.get("CX") == 5000
+    assert bytes(dos.uc.mem_read(lin(DTA_SEG, 0), 5000)) == pattern[:5000]
+    dos.call_redirector(0x1106, es=SFT_SEG, di=0)
+    assert len(counts) > 1 and all(n <= 502 for n in counts), counts
+
+
+def test_bulk_mid_sequence_error_returns_status(workspace):
+    # A scripted peer answers a bulk DREAD with one full MORE frame
+    # and then an error frame. Per the section 5 read rule the
+    # redirector surfaces the error and advances nothing — the 512
+    # bytes that already landed do not become a fake short read.
+    header = struct.Struct("<2sBBBBHIHH")
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    attach_ids = []
+
+    def send_frame(conn, op, mapping, rid, body=b"", kind=1, status=0,
+                   flags=0):
+        conn.sendall(header.pack(b"FD", 1, op, kind, mapping, status,
+                                 rid, len(body), flags) + body)
+
+    def fake_server():
+        conn, _ = listener.accept()
+        stream = conn.makefile("rb")
+
+        def read_exact(count):
+            data = b""
+            while len(data) < count:
+                chunk = stream.read(count - len(data))
+                if not chunk:
+                    raise ConnectionError("client closed")
+                data += chunk
+            return data
+
+        conn.sendall(b"220 FERRICNET DRIVE 1\r\n")
+        while True:
+            line = stream.readline()
+            if line.startswith(b"AUTH"):
+                conn.sendall(b"200 Accepted\r\n")
+            elif line.startswith(b"ROLE"):
+                conn.sendall(b"200 publisher\r\n")
+            elif line.startswith(b"DRIVE"):
+                conn.sendall(b"200 DRIVE 1\r\n")
+                break
+        while True:
+            try:
+                raw = read_exact(header.size)
+            except ConnectionError:
+                break
+            _m, _v, op, _k, mapping, _s, rid, blen, _r = \
+                header.unpack(raw)
+            body = read_exact(blen) if blen else b""
+            if op == 0x04:                      # CAPS -> BULK
+                send_frame(conn, op, 0, rid, struct.pack("<I", 1))
+            elif op == 0x01:                    # ATTACH
+                name_len, = struct.unpack_from("<H", body, 0)
+                alias = body[2:2 + name_len]
+                attach_ids.append(1)
+                reply = struct.pack("<BBI", len(attach_ids), 1, 0)
+                reply += struct.pack("<H", len(alias)) + alias
+                send_frame(conn, op, 0, rid, reply)
+            elif op == 0x10:                    # DOPEN
+                reply = struct.pack("<I", 7)
+                reply += struct.pack("<BHHI", 0x20, 0, 0, 100_000)
+                send_frame(conn, op, mapping, rid, reply)
+            elif op == 0x12:                    # DREAD: MORE, then error
+                send_frame(conn, op, mapping, rid, bytes(512), flags=1)
+                send_frame(conn, op, mapping, rid, b"", kind=2,
+                           status=0x1E)
+            else:
+                send_frame(conn, op, mapping, rid)
+        conn.close()
+        listener.close()
+
+    thread = threading.Thread(target=fake_server, daemon=True)
+    thread.start()
+    dos = Dos(port, cfg_files(port))
+    dos.run_program(TSR_SEG, " LOAD")
+    assert dos.tsr_paragraphs is not None
+    entry = cds_entry(dos, 13)
+    assert struct.unpack_from("<H", entry, 0x43)[0] == 0xC000
+    set_sda_name(dos, "N:\\HELLO.TXT")
+    reset_sft(dos, mode=0)
+    dos.call_redirector(0x1116, es=SFT_SEG, di=0)
+    assert dos.get("EFLAGS") & 1 == 0, "open failed"
+    dos.call_redirector(0x1108, es=SFT_SEG, di=0, cx=8192)
+    assert dos.get("EFLAGS") & 1 == 1, \
+        "mid-sequence error must fail the read, not shorten it"
+    assert dos.get("AX") == 0x1E                # the server's status
+    pos = struct.unpack_from(
+        "<I", bytes(dos.uc.mem_read(lin(SFT_SEG, 0x15), 4)))[0]
+    assert pos == 0
+    thread.join(timeout=3)
+
+
 def test_timeout_resumes_partial_frame(workspace, monkeypatch, tmp_path):
     # The continue-on-timeout behaviour was promoted into the
     # standard build (contract section 2, as amended 2026-12-17);

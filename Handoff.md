@@ -2727,5 +2727,138 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   conformance fixtures + suites). Review and hardware re-measurement
   (same SWAT read pattern, target: sustained reads well above the
   23–26 KB/s band) gate the merge.
+- **Bulk transfer implemented (2026-12-23, FNDRIVE seat — the owner
+  reassigned implementation to this seat the same day when the build
+  seat's usage ran out; branch `feat/bulk-transfer`, draft PR).**
+  Server: CAPS (op 04, BULK bit), bulk DREAD answered as a MORE frame
+  sequence (counts ≤ 502 keep the classic single-frame reply), bulk
+  DWRITE reassembled from its sequence with a single reply, and every
+  framing close the amendment lists (MORE unnegotiated, MORE on a
+  non-write request, a non-final frame that is not a full 512 bytes,
+  a write total that differs from its declared count). Classic
+  sessions are byte-for-byte unchanged. Client: CAPS negotiated once
+  per session inside `sess_establish` (so RECONNECT re-negotiates);
+  an error reply means classic mode, while a CAPS attempt that kills
+  the transport fails the establish — there is no classic mode on a
+  dead stream. Bulk reads stream reply frames straight into the
+  caller's buffer under one budget; bulk writes stream frames out of
+  it the same way; a mid-sequence error frame returns its status and
+  discards the partial transfer (§5 rule). Resident budget held by
+  construction, not by trimming: `tx_frame` is now the 16-byte header
+  only (bodies always streamed from the caller's buffer — a frame
+  was never one FNSTACK call anyway) and `rx_body` aliases
+  `body_buf` (a reply only arrives after the request body has been
+  sent, so the two never coexist). `FNDRIVE.COM` 16,972 B, SHA-256
+  `b838c27daddf5fa282747fdf72e58f8f77cd01396ee96a3dde6d001cc8875283`
+  (pinned NASM 2.16.03); resident 12,256 B ≤ 12,288 B (SPEC §5.2).
+  Suites, each standalone: iso9660 5/5, drive_server 34/34 (5 new
+  bulk tests incl. 32768-count sequences and every framing close),
+  mscdex 2/2, fndrive 20/20 (3 new: one-request-per-call bulk
+  read/write counted at the real server, CAPS-refusal classic
+  fallback via RECONNECT, mid-sequence error via a scripted peer),
+  wire_review 12/12 (6 new amendment fixtures); combined 73/73.
+  Remaining gates: this seat's separate firsthand review, then the
+  hardware re-measurement against the 19 KB/s baseline.
+- **Hardware GPF hunt (2026-12-23, this branch).** The hardware
+  re-measurement ran SWAT on the bulk build: CAPS negotiated, bulk
+  reads flowed (31 reads of count 8192 in the server audit, session
+  healthy throughout), then the DOS/4GW game took exception 0Dh
+  ~20 s after the last bulk read. The classic build had run the
+  same game an hour earlier. Two suspects were hunted in the
+  harness (`tests/test_bulk_regression.py`, 9 tests): (1) bulk
+  streaming canonicalization at hostile DTA placements — segment-
+  end-exact, odd offsets, 16 bytes before the offset end, the
+  32768 maximum, an EOF mid-sequence, and the write mirror — all
+  byte-exact with canaries intact on both sides of the span and
+  every FNSTACK buffer inside one segment; (2) private-stack
+  depth — a high-water canary over `stack_area` (896 B) plus an
+  independent write-hook agree: the deepest bulk read, bulk write,
+  and classic read each disturb only the top 50 bytes, leaving
+  **846 bytes of headroom**, bulk no deeper than classic (the
+  harness FNSTACK consumes no guest stack; on hardware FNSTACK's
+  INT 2Fh service and IRQ nesting ride this stack too, as they
+  already did in classic mode). **Neither suspect reproduces; no
+  client change was made and the binary is unchanged**
+  (`b838c27d...`, 16,972 B, resident 12,256 B). The `rx_body` /
+  `body_buf` aliasing was also re-audited by hand: the invariant
+  (a reply starts only after the request body has been sent)
+  holds in `xact`, `xact_bulk_read`, and `xact_bulk_write`, the
+  line phase uses its own `line_buf`, CAPS sends an empty body,
+  and `attach_cd_info` receives into `rx_body` then copies fixed
+  fields — no path reads `body_buf` across a reply. Remaining
+  explanations sit outside what the harness can reproduce:
+  hardware-only stack consumers (real FNSTACK handler, NIC/timer
+  IRQ nesting during the longer single-transaction window),
+  DOS/4GW's real-mode transfer-buffer placement amid the
+  extender's own stub data, and the Option 6 resident mix
+  (JemmEx/VSBHDA) that the harness does not emulate. The
+  regression file stands as the guard for both suspects.
+- **Register-preservation defect found in the bulk read engine;
+  size-neutral diagnostic built (2026-12-23).** An external review
+  (independently reproduced here) found a third suspect the GPF
+  hunt did not test: `xact_bulk_read` saves only DX (`push dx` /
+  `pop dx`) but executes `movzx edx, word [io_chunk]` and
+  `movzx edx, word [rx_target_off]`, zeroing EDX bits 31-16. The
+  redirector handler's outer frame preserves EAX in full but the
+  other registers only as 16-bit PUSHA/POPA halves, so the clobber
+  leaks to DOS callers on every bulk read (activation threshold
+  exactly 503 bytes, the first bulk size). Data and counts were
+  always correct, which is why the data-path batteries passed.
+  New guard: `tests/test_register_preservation.py` seeds
+  EDX=DEAD006C before AX=1108h reads of 1/13/502/503/8192/32768
+  plus a mixed sequence — on `b838c27d` it fails at exactly 503+
+  with EDX=0000006C and passes at <=502. **Diagnostic build:** only
+  the two implicated read-side regions changed, to bounded 16-bit
+  arithmetic (io_chunk <= 32768; bulk_total + frame <= 33280;
+  rx_target_off canonical 0..15, so both sums are exact in AX/DX),
+  NOP-padded to the original region lengths. The bulk WRITE engine
+  is deliberately unchanged (it has the same class of defect in
+  ECX/EDX) — it is the control for the hardware A/B. Result:
+  `FNDRIVE.COM` 16,972 B, resident 12,256 B (766 paragraphs) —
+  byte-size and resident identical to `b838c27d`; SHA-256
+  `7b9e47a3f346cbe21033aa16547ff6797297ef6e59e8898821802963e4ce7342`;
+  byte diff vs `b838c27d` confined to 0x11F9..0x1201 and
+  0x1209..0x1224 (the two regions). Suites, each standalone:
+  iso9660 5/5, drive_server 34/34, mscdex 2/2, fndrive 20/20,
+  wire_review 12/12, bulk_regression 9/9, register_preservation
+  7/7. This is a diagnostic, NOT the production correction (the
+  production fix is `push edx`/`pop edx` in the read engine and
+  ECX/EDX preservation in the write engine); it exists so one
+  hardware run can isolate upper-EDX preservation from code
+  placement. Not merged, not deployed.
 
 
+- **Full register sweep (2026-12-23).** Motivated by the hardware
+  result: the diagnostic (EDX-preserving read engine) still crashed
+  SWAT on first launch in a reads-only session (server audit: 102
+  DREADs, zero writes), so either another register leaks in the
+  bulk path or the cause is elsewhere. New
+  `tests/test_register_sweep.py` rebuilds all three clients from
+  their commits with the pinned NASM (hashes asserted: bulk
+  `b838c27d`, diag `7b9e47a3`, classic `39964937`), seeds
+  EAX/EBX/ECX/EDX/ESI/EDI/EBP with nonzero-upper sentinels plus
+  DF, and runs AX=1108h reads (503/8192/32768) and AX=1109h writes
+  (503/8192) against the real server, comparing full 32 bits (CX
+  low = count and AX low are the legitimate return slots; CF/DF
+  checked in EFLAGS). Result — pattern identical at every size:
+  reads: bulk clobbers EDX only (DEAD006C -> 0000006C), diag
+  CLEAN on every register, classic CLEAN. Writes: bulk AND diag
+  clobber ECX upper (FACE---- -> 0000----) and EDX upper
+  (-> 0000006C) — the write engine the diagnostic deliberately
+  left untouched; classic CLEAN. EAX (incl. upper), EBX, ESI,
+  EDI, EBP and DF are preserved by all three builds on both
+  paths. Conclusion: on the read path — the only path the
+  crashing hardware session exercised — the diagnostic is
+  register-clean end to end, so a second register leak in the
+  bulk read engine is refuted within harness coverage (GP
+  registers + DF through the redirector interface). The write
+  engine's ECX/EDX clobber stands as a confirmed defect for the
+  production fix, but it cannot explain the SWAT crash. Remaining
+  candidates are the hardware-only ones already listed (real
+  FNSTACK/IRQ stack use, DOS/4GW transfer-buffer/extender
+  boundary, resident mix). Sweep suite: 8 passed / 7 failed —
+  the failures are exactly the known clobber cells (bulk read
+  EDX x3, bulk write ECX+EDX x2, diag write ECX+EDX x2); the
+  test asserts the contract, so it stays red on those cells
+  until the production fix lands. No client code changed in
+  this pass.

@@ -74,6 +74,8 @@ LINE_LIMIT = 160  # bytes including CRLF, section 1 step 1
 HEADER = struct.Struct("<2sBBBBHIHH")  # exactly 16 bytes, section 3
 MAX_BODY = 512
 MAX_CHUNK = 502  # DREAD/DWRITE/DSECTOR count bounds, section 4
+MAX_BULK = 32768  # bulk-amendment DREAD/DWRITE count bound, section 3
+FLAG_MORE = 0x01  # header byte 14 bit 0: another bulk frame follows
 MAX_PATH = 126  # P field bound, section 4
 FRAME_MAGIC = b"FD"
 FRAME_VERSION = 1
@@ -84,6 +86,7 @@ KIND_ERROR = 2
 OP_ATTACH = 0x01
 OP_DETACH = 0x02
 OP_HEALTH = 0x03
+OP_CAPS = 0x04
 OP_DOPEN = 0x10
 OP_DCREATE = 0x11
 OP_DREAD = 0x12
@@ -531,6 +534,7 @@ class Session:
         self.tx_frames = 0
         self.last_op = 0       # opcode of the most recent request
         self.last_reply = None  # (opcode, request ID, status) sent
+        self.bulk = False      # set by CAPS: licenses MORE sequences
 
     # -- low-level IO --
 
@@ -622,6 +626,16 @@ class Session:
         self.oem = OEM[codepage]
         self.send_line("200 DRIVE 1")
 
+    def send_frame(self, opcode, kind, mapping_id, status, req_id,
+                   body, flags=0):
+        out = HEADER.pack(FRAME_MAGIC, FRAME_VERSION, opcode, kind,
+                          mapping_id, status, req_id,
+                          len(body), flags) + body
+        self.conn.sendall(out)
+        self.tx_frames += 1
+        self.last_reply = (opcode, req_id, status)
+        self.server.note_tx()
+
     def binary_phase(self):
         while True:
             header = self.read_exact(HEADER.size)
@@ -629,8 +643,15 @@ class Session:
                 body_len, reserved = HEADER.unpack(header)
             if magic != FRAME_MAGIC or version != FRAME_VERSION:
                 raise FramingError("bad magic or version")
-            if kind != KIND_REQUEST or status != 0 or reserved != 0:
+            if kind != KIND_REQUEST or status != 0:
                 raise FramingError("malformed request header")
+            # Header byte 14 is the bulk amendment's Flags byte and
+            # byte 15 stays reserved: only the MORE bit may ever be
+            # set, and only where the amendment allows it (checked
+            # in bulk_write_frames and the reply framing below).
+            flags = reserved & 0xFF
+            if reserved >> 8 or flags & ~FLAG_MORE:
+                raise FramingError("reserved header bits set")
             if body_len > MAX_BODY or mapping_id > 4:
                 raise FramingError("body or mapping out of range")
             if req_id != self.next_request:
@@ -640,17 +661,94 @@ class Session:
             self.rx_frames += 1
             self.last_op = opcode
             self.server.note_rx()
-            reply_body, reply_status = self.dispatch(opcode, mapping_id, body)
-            kind = KIND_SUCCESS if reply_status == 0 else KIND_ERROR
+            if flags & FLAG_MORE:
+                reply_body, reply_status = self.bulk_write_frames(
+                    opcode, mapping_id, req_id, body)
+            else:
+                reply_body, reply_status = self.dispatch(
+                    opcode, mapping_id, body)
             if reply_status != 0:
-                reply_body = b""  # All errors have empty bodies.
-            out = HEADER.pack(FRAME_MAGIC, FRAME_VERSION, opcode, kind,
-                              mapping_id, reply_status, req_id,
-                              len(reply_body), 0) + reply_body
-            self.conn.sendall(out)
-            self.tx_frames += 1
-            self.last_reply = (opcode, req_id, reply_status)
-            self.server.note_tx()
+                # All errors have empty bodies, and an error frame
+                # replaces any bulk sequence outright (amendment §3).
+                self.send_frame(opcode, KIND_ERROR, mapping_id,
+                                reply_status, req_id, b"")
+            elif (opcode == OP_DREAD and self.bulk
+                    and len(body) == 10
+                    and struct.unpack_from("<H", body, 8)[0] > MAX_CHUNK):
+                self.send_bulk_read(opcode, mapping_id, req_id, reply_body)
+            else:
+                self.send_frame(opcode, KIND_SUCCESS, mapping_id, 0,
+                                req_id, reply_body)
+
+    def send_bulk_read(self, opcode, mapping_id, req_id, data):
+        # One request answered by a frame sequence: full 512-byte
+        # frames carry MORE, the final frame clears it — and the
+        # final frame may itself be a full 512 (exact multiple) or
+        # empty (EOF), because MORE clear is the terminator either
+        # way, so no sentinel frame is ever needed.
+        chunks = [data[i:i + MAX_BODY]
+                  for i in range(0, len(data), MAX_BODY)] or [b""]
+        for index, chunk in enumerate(chunks):
+            flags = FLAG_MORE if index < len(chunks) - 1 else 0
+            self.send_frame(opcode, KIND_SUCCESS, mapping_id, 0,
+                            req_id, chunk, flags)
+
+    def bulk_write_frames(self, opcode, mapping_id, req_id, first_body):
+        """Reassemble one bulk DWRITE from its frame sequence.
+
+        The first frame carries the 10-byte request prefix plus the
+        first data chunk; continuations carry data only, all under
+        the first frame's request ID. The sequence is validated as
+        it arrives — a stream that desynchronizes here can never be
+        trusted again, so every violation is a framing error and
+        closes the connection, per the amendment.
+        """
+        if opcode != OP_DWRITE or not self.bulk:
+            raise FramingError("MORE outside a negotiated bulk write")
+        if len(first_body) != MAX_BODY:
+            raise FramingError("non-final bulk frame is not a full frame")
+        _handle, _offset, count = struct.unpack("<IIH", first_body[:10])
+        if not 1 <= count <= MAX_BULK:
+            raise FramingError("bulk write count out of range")
+        delivered = len(first_body) - 10
+        if delivered > count:
+            raise FramingError("bulk write overruns its declared count")
+        parts = [first_body[10:]]
+        more = True  # the first frame's MORE brought us here
+        while delivered < count:
+            header = self.read_exact(HEADER.size)
+            magic, version, op2, kind, map2, status, rid2, \
+                body_len, reserved = HEADER.unpack(header)
+            flags = reserved & 0xFF
+            if (magic != FRAME_MAGIC or version != FRAME_VERSION
+                    or kind != KIND_REQUEST or status != 0
+                    or reserved >> 8 or flags & ~FLAG_MORE
+                    or op2 != opcode or map2 != mapping_id
+                    or rid2 != req_id or body_len > MAX_BODY):
+                raise FramingError(
+                    "bulk continuation does not continue the request")
+            chunk = self.read_exact(body_len) if body_len else b""
+            self.rx_frames += 1
+            self.server.note_rx()
+            delivered += len(chunk)
+            if delivered > count:
+                raise FramingError(
+                    "bulk write overruns its declared count")
+            more = bool(flags & FLAG_MORE)
+            if more and len(chunk) != MAX_BODY:
+                raise FramingError(
+                    "non-final bulk frame is not a full frame")
+            if not more and delivered != count:
+                raise FramingError(
+                    "bulk write delivered fewer bytes than declared")
+            parts.append(chunk)
+        if more:
+            # A MORE frame that completes the declared count promises
+            # bytes the request never declared: the totals can never
+            # reconcile, so this is a framing error, not a short write.
+            raise FramingError("bulk write ends on a MORE frame")
+        return self.dispatch(opcode, mapping_id,
+                             first_body[:10] + b"".join(parts))
 
     def close_all(self):
         for mapping in self.mappings.values():
@@ -697,6 +795,7 @@ class Session:
             OP_ATTACH: self.op_attach,
             OP_DETACH: self.op_detach,
             OP_HEALTH: self.op_health,
+            OP_CAPS: self.op_caps,
             OP_DOPEN: self.op_dopen,
             OP_DCREATE: self.op_dcreate,
             OP_DREAD: self.op_dread,
@@ -773,6 +872,17 @@ class Session:
         if mapping_id != 0 or body:
             raise DriveError(ERR_INVALID)
         return self.server.health_line().encode("ascii")
+
+    def op_caps(self, mapping_id, body):
+        if mapping_id != 0 or body:
+            raise DriveError(ERR_INVALID)
+        # Bit 0 (BULK) is the only capability this build offers.
+        # Negotiating it is what licenses MORE sequences on this
+        # session; a classic peer never sends CAPS and never sees a
+        # flagged frame, which is what keeps the amendment invisible
+        # to sessions that did not ask for it.
+        self.bulk = True
+        return struct.pack("<I", 1)
 
     # -- file verbs --
 
@@ -891,7 +1001,11 @@ class Session:
         if len(body) != 10:
             raise DriveError(ERR_INVALID)
         handle_id, offset, count = struct.unpack("<IIH", body)
-        if not 1 <= count <= MAX_CHUNK or offset + count > 0xffffffff:
+        # A negotiated bulk session may ask for up to MAX_BULK in
+        # one request; the reply framing (single frame vs sequence)
+        # is binary_phase's concern, not the verb's.
+        limit = MAX_BULK if getattr(self, "bulk", False) else MAX_CHUNK
+        if not 1 <= count <= limit or offset + count > 0xffffffff:
             raise DriveError(ERR_INVALID)
         record = self.get_handle(mapping, handle_id)
         if record["access"] == 1:
@@ -919,7 +1033,11 @@ class Session:
             raise DriveError(ERR_INVALID)
         handle_id, offset, count = struct.unpack("<IIH", body[:10])
         data = body[10:]
-        if count > MAX_CHUNK or len(data) != count or offset + count > 0xffffffff:
+        # Bulk sequences arrive here already reassembled by
+        # binary_phase, so the body is the whole declared payload;
+        # the count bound is the only classic limit that widens.
+        limit = MAX_BULK if getattr(self, "bulk", False) else MAX_CHUNK
+        if count > limit or len(data) != count or offset + count > 0xffffffff:
             raise DriveError(ERR_INVALID)
         self.require_writable(mapping)
         record = self.get_handle(mapping, handle_id)

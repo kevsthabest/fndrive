@@ -55,6 +55,7 @@ FN_CAPS_NEEDED  equ 0009h       ; registration (bit 0) + TCP (bit 3)
 OP_ATTACH       equ 01h
 OP_DETACH       equ 02h
 OP_HEALTH       equ 03h
+OP_CAPS         equ 04h         ; bulk amendment: capability negotiation
 OP_DOPEN        equ 10h
 OP_DCREATE      equ 11h
 OP_DREAD        equ 12h
@@ -110,6 +111,8 @@ MAP_FLAG_CHG    equ 04h         ; media changed (cleared on IOCTL 09h read)
 CD_STRIDE       equ 24          ; per-slot CD geometry/TOC cache
 HND_STRIDE      equ 12          ; handle record size (see hnd_table)
 CHUNK           equ 502         ; max DREAD/DWRITE payload per frame
+BULK_MAX        equ 32768       ; bulk amendment: max count per request
+FLAG_MORE       equ 01h         ; header flags bit: a bulk frame follows
 TICKS_DAY       equ 1800B0h     ; BIOS tick wrap (0040:006C modulus)
 BUDGET_ATTACH   equ 180         ; contract section 2 budgets, in ticks
 BUDGET_XACT     equ 90
@@ -177,6 +180,7 @@ unloaded        db 0            ; set by PV_UNLOAD: chain everything
 ; or RECONNECT (contract section 5): no silent retries inside a
 ; game's file call.
 sess_state      db 0            ; 0 = down, 1 = up, 2 = failed
+sess_bulk       db 0            ; bulk amendment negotiated via CAPS
 generation      dw 0            ; increments on every fresh session
 next_reqid      dd 1            ; frame request IDs, from 1, no wrap
 dos_major       db 7
@@ -193,12 +197,15 @@ auth_key        times 33 db 0   ; 32 hex chars + NUL, never printed
 ; FNSTACK request block (one, private to the caller during each call)
 fn_req          times 24 db 0
 
-; Frame assembly / receive. A frame is a 16-byte header plus at most
-; 512 body bytes; the TCP window is 256, so nothing here is a whole
-; file buffer — DREAD bodies land directly in the caller's DTA.
-tx_frame        times 528 db 0
+; Frame assembly / receive. Only the 16-byte header is assembled
+; here; bodies stream straight from and to the caller's buffers
+; (the wire is a byte stream, and a frame was never a single
+; FNSTACK call anyway — sends cap at 256 bytes). Reply bodies land
+; in body_buf under the name rx_body: a reply only starts arriving
+; after the request body has been sent, so the two never coexist,
+; and one 512-byte buffer serves both directions.
+tx_frame        times 16 db 0
 rx_hdr          times 16 db 0
-rx_body         times 512 db 0
 line_buf        times 162 db 0
 
 ; Scratch for one transaction
@@ -588,7 +595,16 @@ fn_call:
 ; the pending operation only). Returns CF clear on success; on
 ; failure AX = FNSTACK error (or FN_TIMEOUT when the budget ran out)
 ; and the session must be considered dead by the caller.
+; tcp_send_far is the same engine with an ES:SI source: a bulk write
+; streams its frames straight out of the caller's DTA, which does
+; not live in the resident segment.
 tcp_send_all:
+        mov     [tcp_send_seg], ds
+        jmp     tcp_send_core
+tcp_send_far:
+        mov     [tcp_send_seg], es
+        ; fall through
+tcp_send_core:
         push    bx
         push    cx
         push    dx
@@ -611,7 +627,8 @@ tcp_send_all:
         mov     word [fn_req+RQ_PEERPORT], 0
         mov     dword [fn_req+RQ_PEERIP], 0
         mov     [fn_req+RQ_DATA], si
-        mov     [fn_req+RQ_DATA+2], ds
+        mov     ax, [tcp_send_seg]
+        mov     [fn_req+RQ_DATA+2], ax
         mov     [fn_req+RQ_CAPACITY], di
         mov     word [fn_req+RQ_ACTUAL], 0
         mov     dword [fn_req+RQ_CALLBACK], 0
@@ -766,6 +783,7 @@ sess_fail:
         mov     [last_err_op], al
         pop     ax
         mov     byte [sess_state], 2
+        mov     byte [sess_bulk], 0
         inc     word [generation]
         push    ax
         push    bx
@@ -1035,6 +1053,15 @@ sess_establish:
         mov     byte [sess_state], 1
         mov     dword [next_reqid], 1
         inc     word [generation]
+        ; Bulk negotiation belongs to session setup, before the
+        ; first ATTACH (bulk amendment, contract section 3): every
+        ; MAP and RECONNECT funnels through here, so both get it.
+        call    caps_negotiate
+        cmp     byte [sess_state], 1
+        jne     .err_transport2   ; a CAPS attempt that killed the
+                                  ; transport killed the session —
+                                  ; there is no classic mode on a
+                                  ; dead stream to fall back to
         call    now_ticks
         mov     [last_health_lo], ax
         mov     [last_health_hi], dx
@@ -1160,9 +1187,8 @@ xact:
         mov     [xact_map], ah
         cmp     byte [sess_state], 1
         jne     .no_session
-        ; --- build the frame: 16-byte header + body ---
-        push    cx
-        push    si
+        ; --- build the 16-byte header; the body stays in the
+        ; caller's buffer and streams after it ---
         mov     di, tx_frame
         mov     word [di], 'FD'
         mov     byte [di+2], 1
@@ -1173,27 +1199,21 @@ xact:
         mov     eax, [next_reqid]
         mov     [di+8], eax
         mov     [di+12], cx
-        mov     word [di+14], 0         ; reserved
-        add     di, 16
-        jcxz    .built
-.copy:
-        mov     al, [si]
-        mov     [di], al
-        inc     si
-        inc     di
-        loop    .copy
-.built:
-        pop     si
-        pop     cx
+        mov     word [di+14], 0         ; flags + reserved
         mov     ax, dx
         call    budget_start
-        ; --- send header + body as one stream write ---
         push    cx
+        push    si
         lea     si, [tx_frame]
-        add     cx, 16
+        mov     cx, 16
         call    tcp_send_all
+        pop     si
         pop     cx
         jc      .transport_dead
+        jcxz    .sent
+        call    tcp_send_all            ; DS:SI body, CX = its length
+        jc      .transport_dead
+.sent:
         ; --- receive the reply header exactly ---
         push    ds
         pop     es
@@ -1298,6 +1318,456 @@ xact:
         pop     bx
         ret
 
+; caps_negotiate: ask the server for bulk mode (bulk amendment,
+; contract section 3). Runs once per fresh session, after DRIVE and
+; before the first ATTACH. An error reply — the answer a classic
+; server gives an opcode it does not know — or any other failure
+; with the session still up means classic mode: nothing about the
+; session changes, and the peer never sees a flagged frame. Only a
+; success reply with the BULK bit sets sess_bulk.
+caps_negotiate:
+        push    ax
+        push    cx
+        push    dx
+        push    si
+        mov     byte [sess_bulk], 0
+        mov     word [rx_target_off], rx_body
+        mov     word [rx_target_seg], 0
+        mov     al, OP_CAPS
+        xor     ah, ah
+        xor     cx, cx
+        mov     dx, BUDGET_XACT
+        call    xact
+        jc      .done
+        cmp     cx, 4
+        jne     .done
+        test    word [rx_body], 1
+        jz      .done
+        mov     byte [sess_bulk], 1
+.done:
+        pop     si
+        pop     dx
+        pop     cx
+        pop     ax
+        ret
+
+; ---------------------------------------------------------------------------
+; Bulk transfers (bulk amendment, contract section 3). A bulk request
+; is one transaction under one request ID whose data crosses the wire
+; as a sequence of ordinary <=512-byte frames; MORE (header byte 14,
+; bit 0) marks every frame but the last. The tick budget and progress
+; cap armed at the start cover the whole sequence, exactly as the
+; section 2 limits treat any multi-transfer transaction.
+; ---------------------------------------------------------------------------
+
+; bulk_recv_hdr: receive one bulk reply header into rx_hdr and
+; validate it against the request in flight (xact_op / xact_map /
+; next_reqid), the shared shape of every reply check in xact.
+; In:  AL = flags policy: 0 = the flags word must be zero (a final
+;      reply), 1 = MORE may be set (a sequence frame)
+; Out: CF clear: CX = body length, [bulk_more] = the MORE bit, and
+;      the kind byte is at [rx_hdr+4] for the caller to dispatch on
+;      CF set:   AX = ERR_GENERAL / ERR_NOTREADY and the session is
+;      already failed — framing and transport deaths are
+;      indistinguishable from xact's, so callers just propagate.
+bulk_recv_hdr:
+        push    bx
+        push    dx
+        push    si
+        push    di
+        push    es
+        mov     [bulk_flagpol], al
+        push    ds
+        pop     es
+        mov     di, rx_hdr
+        mov     cx, 16
+        call    tcp_recv_exact
+        jc      .transport_dead
+        cmp     word [rx_hdr], 'FD'
+        jne     .framing_dead
+        cmp     byte [rx_hdr+2], 1
+        jne     .framing_dead
+        mov     al, [rx_hdr+4]
+        cmp     al, 1
+        je      .kind_ok
+        cmp     al, 2
+        je      .kind_ok
+        jmp     .framing_dead
+.kind_ok:
+        mov     al, [rx_hdr+3]
+        cmp     al, [xact_op]
+        jne     .framing_dead
+        mov     al, [rx_hdr+5]
+        cmp     al, [xact_map]
+        jne     .framing_dead
+        mov     eax, [rx_hdr+8]
+        cmp     eax, [next_reqid]
+        jne     .framing_dead
+        ; Flags: byte 15 stays reserved, byte 14 may carry only MORE.
+        cmp     byte [rx_hdr+15], 0
+        jne     .framing_dead
+        mov     al, [rx_hdr+14]
+        test    al, 0FEh
+        jnz     .framing_dead
+        mov     [bulk_more], al
+        cmp     byte [bulk_flagpol], 0
+        jne     .len
+        test    al, al
+        jnz     .framing_dead
+.len:
+        mov     cx, [rx_hdr+12]
+        cmp     cx, 512
+        ja      .framing_dead
+        clc
+        jmp     .out
+.framing_dead:
+        call    sess_fail
+        mov     ax, ERR_GENERAL
+        stc
+        jmp     .out
+.transport_dead:
+        call    sess_fail
+        mov     ax, ERR_NOTREADY
+        stc
+.out:
+        pop     es
+        pop     di
+        pop     si
+        pop     dx
+        pop     bx
+        ret
+
+; xact_bulk_read: one bulk DREAD.
+; In:  AL = OP_DREAD, AH = wire mapping ID, request body in body_buf
+;      (10 bytes), io_chunk = declared count (CHUNK < count <=
+;      BULK_MAX), rx_target = canonical caller-buffer destination,
+;      DX = budget in ticks.
+; Out: CF clear: CX = total bytes delivered (<= io_chunk; a short
+;                total is a genuine short read, i.e. EOF)
+;      CF set:   AX = DOS error. A mid-sequence error reply returns
+;                its status with the session alive and the partial
+;                transfer discarded (the section 5 read rule);
+;                transport and framing failures fail the session.
+xact_bulk_read:
+        push    bx
+        push    dx
+        push    si
+        push    di
+        push    es
+        mov     [xact_op], al
+        mov     [xact_map], ah
+        cmp     byte [sess_state], 1
+        jne     .no_session
+        ; --- build the header; the 10-byte body streams from
+        ; body_buf behind it ---
+        mov     di, tx_frame
+        mov     word [di], 'FD'
+        mov     byte [di+2], 1
+        mov     [di+3], al
+        mov     byte [di+4], 0          ; kind 0 = request
+        mov     [di+5], ah
+        mov     word [di+6], 0          ; status
+        mov     eax, [next_reqid]
+        mov     [di+8], eax
+        mov     word [di+12], 10
+        mov     word [di+14], 0         ; flags + reserved
+        mov     ax, dx
+        call    budget_start
+        lea     si, [tx_frame]
+        mov     cx, 16
+        call    tcp_send_all
+        jc      .transport_dead
+        mov     si, body_buf
+        mov     cx, 10
+        call    tcp_send_all
+        jc      .transport_dead
+        mov     dword [bulk_total], 0
+.recv_frame:
+        ; --- receive one frame of the sequence ---
+        mov     al, 1                   ; sequence frame: MORE allowed
+        call    bulk_recv_hdr
+        jc      .out
+        cmp     byte [rx_hdr+4], 2
+        je      .error_reply
+        ; A MORE frame that is not a full 512 bytes desynchronizes
+        ; the sequence: the peer promised frames the declared count
+        ; cannot account for.
+        cmp     byte [bulk_more], 0
+        je      .len_ok
+        cmp     cx, 512
+        jne     .framing_dead
+.len_ok:
+        ; The reply may be short (EOF) but never long: a frame that
+        ; would carry the total past the declared count is an
+        ; impossible reply count (contract section 3).
+        movzx   eax, cx
+        add     eax, [bulk_total]
+        ; DIAGNOSTIC (register-preservation A/B): this comparison was
+        ; `movzx edx, word [io_chunk]` + `cmp eax, edx`, which zeroed
+        ; EDX bits 31-16 -- and the handler's outer frame restores
+        ; only DX, so the clobber leaked to the DOS caller on every
+        ; bulk read. The operands are bounded (io_chunk <= 32768,
+        ; bulk_total + cx <= 33280), so the 16-bit compare in DX/AX
+        ; is exact and EDX's upper half is never written. The three
+        ; NOPs keep the region at its original 18 bytes: this build
+        ; must stay size-identical to b838c27d so the hardware A/B
+        ; isolates register preservation from code placement.
+        mov     dx, [io_chunk]
+        cmp     ax, dx
+        nop
+        nop
+        nop
+        ja      .framing_dead
+        test    cx, cx
+        jz      .frame_done
+        ; Receive this frame's body straight into the caller's
+        ; buffer at base + total, canonicalized per frame exactly
+        ; as w_read canonicalizes per chunk: the offset stays in
+        ; 0..15, so no FNSTACK call can carry out of the segment
+        ; no matter how large the whole transfer is.
+        push    cx
+        ; DIAGNOSTIC (register-preservation A/B): the canonical
+        ; destination sum was computed through EDX (`movzx edx, word
+        ; [rx_target_off]` + `add eax, edx`), zeroing EDX bits 31-16
+        ; the same way as the length check above. bulk_total <=
+        ; 32768 and rx_target_off is canonical (0..15), so the sum
+        ; fits 16 bits exactly and AX alone carries it; the shr and
+        ; segment add below only ever consumed AX. Seven NOPs keep
+        ; the region at its original 29 bytes (size-neutral
+        ; diagnostic, see the length check above).
+        mov     ax, word [bulk_total]
+        add     ax, [rx_target_off]
+        mov     di, ax
+        and     di, 0Fh
+        shr     ax, 4
+        add     ax, [rx_target_seg]
+        mov     es, ax
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        call    tcp_recv_exact
+        pop     cx
+        jc      .transport_dead
+.frame_done:
+        movzx   eax, cx
+        add     [bulk_total], eax
+        cmp     byte [bulk_more], 0
+        jne     .recv_frame
+        inc     dword [next_reqid]
+        mov     cx, [bulk_total]        ; low word: total <= 32768
+        clc
+        jmp     .out
+.error_reply:
+        test    cx, cx
+        jnz     .framing_dead          ; error replies have empty bodies
+        mov     ax, [rx_hdr+6]
+        mov     [xact_status], ax
+        inc     dword [next_reqid]
+        stc
+        jmp     .out
+.no_session:
+        mov     ax, ERR_NOTREADY
+        stc
+        jmp     .out
+.framing_dead:
+        call    sess_fail
+        mov     ax, ERR_GENERAL
+        stc
+        jmp     .out
+.transport_dead:
+        call    sess_fail
+        mov     ax, ERR_NOTREADY
+        stc
+.out:
+        pop     es
+        pop     di
+        pop     si
+        pop     dx
+        pop     bx
+        ret
+
+; xact_bulk_write: one bulk DWRITE.
+; In:  AL = OP_DWRITE, AH = wire mapping ID, request prefix in
+;      body_buf (10 bytes), io_chunk = declared data count (CHUNK <
+;      count <= BULK_MAX), bulk_src = canonical caller-buffer
+;      source, DX = budget in ticks.
+; Out: CF clear: the server's written count is at rx_body, as xact
+;                leaves it
+;      CF set:   AX = DOS error (same rules as xact_bulk_read)
+xact_bulk_write:
+        push    bx
+        push    dx
+        push    si
+        push    di
+        push    es
+        mov     [xact_op], al
+        mov     [xact_map], ah
+        cmp     byte [sess_state], 1
+        jne     .no_session
+        mov     ax, dx
+        call    budget_start
+        mov     dword [bulk_total], 0
+.frame:
+        ; Remaining data and this frame's share of it. The first
+        ; frame's body also carries the 10-byte request prefix, so
+        ; it holds 502 data bytes; later frames hold a full 512.
+        ; 32-bit math throughout: 32768 must never wrap a word.
+        movzx   eax, word [io_chunk]
+        sub     eax, [bulk_total]
+        mov     ecx, 512
+        cmp     dword [bulk_total], 0
+        jne     .cap_ok
+        mov     ecx, CHUNK
+.cap_ok:
+        cmp     eax, ecx
+        jbe     .chunk_ok
+        mov     eax, ecx
+.chunk_ok:
+        mov     [bulk_chunk], eax
+        movzx   ecx, word [io_chunk]
+        sub     ecx, [bulk_total]
+        sub     ecx, eax
+        mov     byte [bulk_more], 0
+        test    ecx, ecx
+        jz      .flags_ok
+        mov     byte [bulk_more], FLAG_MORE
+.flags_ok:
+        ; --- header (flags byte carries MORE on all but the last) ---
+        mov     di, tx_frame
+        mov     word [di], 'FD'
+        mov     byte [di+2], 1
+        mov     al, [xact_op]
+        mov     [di+3], al
+        mov     byte [di+4], 0
+        mov     al, [xact_map]
+        mov     [di+5], al
+        mov     word [di+6], 0
+        mov     eax, [next_reqid]
+        mov     [di+8], eax
+        mov     eax, [bulk_chunk]
+        cmp     dword [bulk_total], 0
+        jne     .len_ok
+        add     eax, 10
+.len_ok:
+        mov     [di+12], ax
+        mov     al, [bulk_more]
+        mov     [di+14], al
+        mov     byte [di+15], 0
+.send_hdr:
+        lea     si, [tx_frame]
+        mov     cx, 16
+        call    tcp_send_all
+        jc      .transport_dead
+        cmp     dword [bulk_total], 0
+        jne     .send_data
+        mov     si, body_buf            ; the first frame's prefix
+        mov     cx, 10                  ; streams behind its header
+        call    tcp_send_all
+        jc      .transport_dead
+.send_data:
+        ; --- this frame's data, straight from the caller's buffer ---
+        mov     es, [bulk_src_seg]
+        mov     si, [bulk_src_off]
+        mov     cx, [bulk_chunk]        ; word load: chunk <= 512
+        call    tcp_send_far
+        jc      .transport_dead
+        ; Advance the source pointer and the total by the chunk,
+        ; canonicalizing the pointer per frame (bulk read's rule).
+        mov     eax, [bulk_chunk]
+        add     [bulk_total], eax
+        movzx   edx, word [bulk_src_off]
+        add     eax, edx
+        mov     dx, ax
+        and     dx, 0Fh
+        mov     [bulk_src_off], dx
+        shr     eax, 4
+        add     [bulk_src_seg], ax
+        cmp     byte [bulk_more], 0
+        jne     .frame
+        ; --- the server replies once, after the final frame ---
+        xor     al, al                  ; a reply never carries MORE
+        call    bulk_recv_hdr
+        jc      .out
+        cmp     byte [rx_hdr+4], 2
+        je      .error_reply
+        cmp     cx, 2
+        jne     .framing_dead
+        push    ds
+        pop     es
+        mov     di, rx_body
+        call    tcp_recv_exact
+        jc      .transport_dead
+        mov     ax, [rx_body]
+        cmp     ax, [io_chunk]
+        ja      .framing_dead
+        inc     dword [next_reqid]
+        clc
+        jmp     .out
+.error_reply:
+        test    cx, cx
+        jnz     .framing_dead
+        mov     ax, [rx_hdr+6]
+        mov     [xact_status], ax
+        inc     dword [next_reqid]
+        stc
+        jmp     .out
+.no_session:
+        mov     ax, ERR_NOTREADY
+        stc
+        jmp     .out
+.framing_dead:
+        call    sess_fail
+        mov     ax, ERR_GENERAL
+        stc
+        jmp     .out
+.transport_dead:
+        call    sess_fail
+        mov     ax, ERR_NOTREADY
+        stc
+.out:
+        pop     es
+        pop     di
+        pop     si
+        pop     dx
+        pop     bx
+        ret
+
+; xact_io: the read/write workers' transaction entry. A negotiated
+; bulk session with a count past the classic chunk goes to the bulk
+; engines; everything else is the classic xact_handle exchange, byte
+; for byte. BX = handle record, body in body_buf, per xact_handle.
+xact_io:
+        cmp     byte [sess_bulk], 0
+        je      .classic
+        cmp     word [io_chunk], CHUNK
+        jbe     .classic
+        cmp     al, OP_DREAD
+        je      .bulk_read
+        cmp     al, OP_DWRITE
+        je      .bulk_write
+.classic:
+        jmp     xact_handle
+.bulk_read:
+        push    bx
+        call    map_of_handle
+        mov     ah, [bx+1]
+        pop     bx
+        mov     al, OP_DREAD
+        mov     dx, BUDGET_XACT
+        jmp     xact_bulk_read
+.bulk_write:
+        push    bx
+        call    map_of_handle
+        mov     ah, [bx+1]
+        pop     bx
+        mov     al, OP_DWRITE
+        mov     dx, BUDGET_XACT
+        jmp     xact_bulk_write
+
 ; health_check: lazy HEALTH on redirector entry (contract section
 ; 2). Runs only when the idle interval has elapsed; a failure fails
 ; the session and the calling operation with 15h.
@@ -1379,6 +1849,7 @@ health_check:
 ; ---------------------------------------------------------------------------
 
 body_buf        times 512 db 0  ; one request body under construction
+rx_body         equ body_buf    ; ...and the reply body, once it is sent
 path_buf        times 130 db 0  ; relative path from SDA_FNAME
 path2_buf       times 130 db 0  ; relative path from SDA_FNAME2
 ; io_total is a dword on purpose: w_read/w_write compute the wire
@@ -1388,6 +1859,19 @@ path2_buf       times 130 db 0  ; relative path from SDA_FNAME2
 ; single DOS transfer is at most 64 KB).
 io_total        dd 0
 io_chunk        dw 0
+io_cap          dw 0            ; per-call count cap: CHUNK in classic
+                                ; mode, BULK_MAX when bulk is negotiated
+; Bulk sequence scratch. A bulk request moves up to 32 KB through
+; 512-byte frames, so the only state it needs is a running total and
+; the canonical DTA pointer — the amendment's whole point is that no
+; buffer grows to hold the transfer.
+bulk_total      dd 0
+bulk_chunk      dd 0
+bulk_more       db 0            ; MORE flag of the frame in hand
+bulk_flagpol    db 0            ; reply flags policy for bulk_recv_hdr
+bulk_src_seg    dw 0            ; canonical DTA source (bulk write)
+bulk_src_off    dw 0
+tcp_send_seg    dw 0            ; source segment for tcp_send_core
 
 ; Find state: 4 slots of 80 bytes. DOS keeps find state in the DTA,
 ; but the pattern path does not fit the 21 reserved bytes, so the
@@ -2077,8 +2561,9 @@ w_lock:
         ret
 
 ; READ (1108h): CX = count in, count actually read out. Data lands
-; directly in the caller's DTA, in <=502-byte frames, advancing the
-; SFT position by the confirmed total only.
+; directly in the caller's DTA, in <=502-byte requests in classic
+; mode or one bulk request of up to 32768 bytes when negotiated,
+; advancing the SFT position by the confirmed total only.
 w_read:
         push    bx
         call    get_dta                 ; ES:DI = DTA
@@ -2087,13 +2572,18 @@ w_read:
         mov     word [io_total], 0
         FRGET   cx, FR_CX
         mov     [io_want], cx
+        mov     word [io_cap], CHUNK
+        cmp     byte [sess_bulk], 0
+        je      .cap_set
+        mov     word [io_cap], BULK_MAX
+.cap_set:
 .loop:
         mov     ax, [io_want]
         sub     ax, [io_total]
         jz      .finish
-        cmp     ax, CHUNK
+        cmp     ax, [io_cap]
         jbe     .chunk_set
-        mov     ax, CHUNK
+        mov     ax, [io_cap]
 .chunk_set:
         mov     [io_chunk], ax
         ; body: handle, offset = SFT position + total, count
@@ -2128,7 +2618,7 @@ w_read:
         add     ax, [io_dta_seg]
         mov     [rx_target_seg], ax
         mov     al, OP_DREAD
-        call    xact_handle
+        call    xact_io
         mov     word [rx_target_off], rx_body
         mov     word [rx_target_seg], 0
         jc      .xerr
@@ -2174,15 +2664,20 @@ w_write:
         mov     word [io_total], 0
         FRGET   cx, FR_CX
         mov     [io_want], cx
+        mov     word [io_cap], CHUNK
+        cmp     byte [sess_bulk], 0
+        je      .cap_set
+        mov     word [io_cap], BULK_MAX
+.cap_set:
         test    cx, cx
         jz      .zero
 .loop:
         mov     ax, [io_want]
         sub     ax, [io_total]
         jz      .finish
-        cmp     ax, CHUNK
+        cmp     ax, [io_cap]
         jbe     .chunk_set
-        mov     ax, CHUNK
+        mov     ax, [io_cap]
 .chunk_set:
         mov     [io_chunk], ax
 .send:
@@ -2199,6 +2694,28 @@ w_write:
         mov     [di+4], eax
         mov     ax, [io_chunk]
         mov     [di+8], ax
+        ; In bulk mode the data never enters body_buf: up to 32 KB
+        ; cannot fit a 512-byte buffer, and growing that buffer is
+        ; exactly what the amendment forbids. The bulk engine
+        ; streams the frames straight from the DTA, so here only
+        ; the canonical source pointer is computed.
+        cmp     byte [sess_bulk], 0
+        je      .copy_prep
+        cmp     word [io_chunk], CHUNK
+        jbe     .copy_prep
+        movzx   eax, word [io_dta_off]
+        add     eax, [io_total]
+        mov     dx, ax
+        and     dx, 0Fh
+        mov     [bulk_src_off], dx
+        shr     eax, 4
+        add     ax, [io_dta_seg]
+        mov     [bulk_src_seg], ax
+        mov     al, OP_DWRITE
+        call    xact_io
+        jc      .xerr
+        jmp     .replied
+.copy_prep:
         push    bx
         push    cx
         push    si
@@ -2229,8 +2746,9 @@ w_write:
         mov     cx, [io_chunk]
         add     cx, 10
         mov     al, OP_DWRITE
-        call    xact_handle
+        call    xact_io
         jc      .xerr
+.replied:
         ; reply: written (u16) at rx_body
         mov     ax, [rx_body]
         add     [io_total], ax
