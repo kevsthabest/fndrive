@@ -2962,3 +2962,37 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   deterministic crash on skip means a discrete skip-path
   bug; an intermittent one means the same family at a
   lower rate.
+- **Run 8 crash dump — full text from the owner's photo of
+  the crash screen (2026-12-24 ~00:00 AST).** One
+  artifact, one reading: the "page fault at 170 / 0Eh"
+  fragments relayed earlier were transcriptions of this
+  same screen, not a second sample. First dump —
+  DOS/4GW Professional error (2001), exception 0Eh (page
+  fault) at 170:00000010. TSF32 prev 67E8. SS/DS/ES/GS=170,
+  FS=0. EAX=0, EBX=BBAD5C, ECX=2000, EDX=AACF10,
+  ESI=FFFFFF9C, EDI=BBB0A4, EBP=F8E1, ESP=50AAAA. CS:IP
+  170:00000010, ID 0E, COD 0, FLG 10202. CR2=FFFFFF9C,
+  CR3=D167. Below the returned C:\SIERRA> prompt, a second
+  dump: JemmEx exception 06 at CS:EIP=0000:00000017,
+  SS:ESP=03A9:00007B0 (the DOS STACKS segment again),
+  EBP=0, EFL=00033002, EAX=1, EBX=00BB0000, ECX=137,
+  EDX=1E1, ESI=FF10, DS=CD0B, ES=0000, FS=9177, GS=0060;
+  bytes at CS:IP F0 12 00 00 CC 6F EF 00 (garbage), with
+  the SWAT title graphic still on screen. Reading:
+  EIP=0x10 means execution had already jumped through a
+  near-null pointer before faulting, and CR2 equals ESI =
+  FFFFFFF9C (-100 signed) — a null-base-plus-negative-
+  offset dereference. ESP=50AAAA is itself
+  garbage-flavoured. This is a dead-pointer call on the
+  FMV skip path, a different shape from the BF:74F6 0Dh
+  family; the trailing JemmEx 06 at 03A9 is the familiar
+  second-stage garbage execution seen in the variant
+  runs. Leading hypothesis: under audioDrv=NONE the movie
+  player's audio callback was never initialised, and the
+  SKIP path (unlike natural end) dereferences it during
+  movie teardown. Discriminator: profile 8 again, let the
+  FMV end NATURALLY without skipping — a clean transition
+  convicts the skip x NONE-audio interaction as a
+  game/config artifact, leaving the load-crash split
+  verdict (audio complex) untouched; a crash on natural
+  end reopens the wider reading.
