@@ -2935,3 +2935,30 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   Preliminary bulk datum: the run-8 load averaged ~45 KB/s vs
   the classic 19-26 KB/s band (mixed read sizes; not a pure
   streaming benchmark).
+- **Run 8 outcome — menu and FMV reached, then a crash on
+  FMV skip with a DISTINCT signature (2026-12-23 ~23:58
+  AST).** Run 8 did not end cleanly. After reaching the
+  main menu, SWAT played FMV for over a minute (session
+  total 1,188 DREADs, 4,481,475 B streamed); the owner
+  pressed a key to skip the FMV and the game crashed.
+  Server log: last read 23:58:32 — the FMV file's final
+  chunk returned short at EOF (8192 -> 4446), followed by
+  one fresh 8192 read at offset 0 (the skip transition
+  beginning), then silence. Crash signature as reported
+  by the owner: DOS/4GW exception 0Eh (page fault), with
+  a fragment "170" from the dump; the full CS:EIP / fault
+  address was not captured. This signature is DISTINCT
+  from the profile-4 load-crash family (exception 0Dh at
+  BF:000074F6 with a fixed register fingerprint, and the
+  JemmEx exception-06 / MCB-corruption variant) — it is
+  not another sample of that family. Readings on record:
+  (a) the split verdict for the LOAD crashes stands —
+  removing the audio complex let the game complete the
+  entire load + menu + sustained FMV that profile 4
+  survived only once in seven attempts; (b) the skip
+  crash is a separate thread — candidates are a game-side
+  VMD skip-path bug or a rarer expression of the same
+  corruption. Discriminator: a run-8 repeat — a
+  deterministic crash on skip means a discrete skip-path
+  bug; an intermittent one means the same family at a
+  lower rate.
