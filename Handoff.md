@@ -3074,3 +3074,31 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   the skip crash is a separate thread (dead-pointer
   0Eh), and the natural-end FMV test in profile 8 is
   still the pending discriminator.
+- **DOS/32A rollback completed — with a correction
+  to the run 10 entry (2026-12-24 ~00:14-00:17
+  AST).** The restore was NOT the clean "two COPYs"
+  the run 10 entry promised. The first attempt
+  chained both COPYs with & in a single FNAGENTD
+  EXEC line; the 4DOS job shell mangled the chain
+  and CONCATENATED SIERRAH.SV8 + SIERRAH.EXE +
+  DOS4GW.SV8 into DOS4GW.EXE ("3 files copied"),
+  leaving SIERRAH.EXE unrestored and DOS4GW.EXE
+  corrupt. No harm to the backups: the SV8 files
+  were only ever read, never written, and were
+  hash-verified intact. Lesson, recorded so it
+  sticks: one command per FNAGENTD EXEC job —
+  never &-chain. The same mangling had garbled a
+  chained DIR probe earlier that night and should
+  have been heeded then. The fix ran the COPYs as
+  separate jobs. Final verified state: SIERRAH.EXE
+  = 836,040 B, sha256 2596e729 (the original,
+  1995-11-22 timestamp); DOS4GW.EXE = 265,420 B,
+  sha256 dd9f4f34 (the original, 1994-09-01
+  timestamp); the DOS32A.EXE leftover is deleted
+  and SIERRAH.LE is absent. The game is back to
+  its exact stock binaries. Deliberately NOT
+  restored: RESOURCE.CFG still carries
+  audioDrv=NONE (the profile-8 test configuration;
+  RESOURCE.SV8 holds the DACBLAST original),
+  because the natural-end FMV discriminator is
+  still pending in that profile.
