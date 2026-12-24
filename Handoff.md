@@ -2866,3 +2866,33 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   somewhere fatal. The resident split remains the planned
   discriminator, because removing VSBHDA + HDPMI32I changes both
   the layout and the interrupt-context actor set.
+- **Boot menu option 8 added — "FNSTACK v2 NO AUDIO split test"
+  (2026-12-23 ~23:50 AST).** New infrastructure, set up at the
+  owner's request (single-stepping AUTOEXEC was not working for
+  him): a dedicated boot option to run the resident split
+  without F8-stepping. Option 8 is a profile-4 twin with the
+  audio stack skipped. Implementation: CONFIG.SYS gained a
+  MENU 8 line and an 8? block mirroring 4? exactly (JEMMEX
+  NOEMS D=64, DOS=HIGH,UMB, NANSI high, 4DOS shell).
+  AUTOEXEC.BAT gained a CONFIG=8 dispatch (sets FN2BOOT=1 and
+  NOAUDIO=1, enters the shared STANDALONE body) plus three
+  NOAUDIO guards: the whole ALILIVE block (ALIASET.JLM,
+  QPIEMU.DLL, HDPMI32I.EXE -r, VSBHDA.EXE + SC55 bank load,
+  ALITRACE) is jumped over after the VBE load, and the two
+  S6CHECK /A audio gates (post-DHCP and throttle-level-1) are
+  bypassed; mouse, VBE, CardBus/ATH, FNUPPER/FNDHCP,
+  S6CHECK /M and the PMU sections run identically to profile 4.
+  Profiles 1-7 and 9 are behaviorally untouched (the guards
+  fire only when NOAUDIO=1). MENUDEFAULT remains 4,3.
+  Verification: originals backed up on-machine as
+  C:\CONFIG.SV8 (sha256 9bbef968...) and C:\AUTOEXEC.SV8
+  (d208b3b5...); the new files were PUT as .NEW, hash-verified
+  on-machine (CONFIG.SYS a192ff32..., AUTOEXEC.BAT
+  25a96c59...), copied over the live files, and the live files
+  re-hashed identical. Files were pulled and edited via the
+  legacy AGENTD at 192.168.2.202 (the owner had booted
+  profile 6). Pending: the owner's cold boot into option 8,
+  FNDRIVE LOAD, MAP SWATCD Q:, SWAT launch — the resident-split
+  discriminator for the crash investigation. Note for the test:
+  no Sound Blaster exists in profile 8, so SWAT may complain
+  about audio or run silent; the load behaviour is the datum.
