@@ -3102,3 +3102,42 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   RESOURCE.SV8 holds the DACBLAST original),
   because the natural-end FMV discriminator is
   still pending in that profile.
+- **>2 GB (DVD-class) image support
+  hardware-verified (2026-12-24 ~11:52-12:10
+  AST).** Raised during the mTCP NetCD review:
+  could FNDRIVE serve >1 GB / DVD images, and
+  Joliet? Code check first: iso9660.py parses
+  every LBA/size as unsigned 32-bit and does
+  byte-offset math in unbounded Python ints;
+  the wire's DREAD offset and DSECTOR LBA are
+  32-bit dwords — no image-size limit below
+  ~8.8 TB exists anywhere in the stack; the
+  4 GB per-file ceiling is DOS's, not ours.
+  Joliet assessed and declined: DOS can only
+  display 8.3 names, every Joliet disc carries
+  the primary tree we already serve, and
+  invented 8.3 aliases would break installers
+  that hard-code primary-tree names. Test:
+  antiX-26.1_386-full.iso on LAZYDOG
+  (2,260,729,856 B, Rock Ridge/Joliet, volume
+  antiX-Live) pre-validated with the production
+  parser (1,103,760 sectors; 1,015 files;
+  largest file LINUXFS 2,187,743,232 B ending
+  at byte 2,222,870,528; reads at the 2 GiB
+  boundary sector and the final sector clean),
+  registered as workspace ANTIX on the
+  production server (config backup
+  workspaces.json.bak-antix; server restarted,
+  pid 2524). The owner mapped it on the
+  DynaBook: audit ATTACH 2026-12-24T12:09:27
+  mapping=3 cd=1; TYPE Q:\VERSION printed
+  "antiX-26.1_386" — a 52-byte file whose data
+  sits at byte ~2.258 billion in the image
+  (audit DREAD map=3 off=0 -> 52, off=52 -> 0).
+  Verdict: DVD-sized ISO 9660 images work
+  unmodified. Known limits, unchanged:
+  UDF-only images do not parse (no ISO PVD at
+  sector 16); single files >4 GB
+  (multi-extent records) serve truncated at
+  the first extent — both are don't-cares for
+  DOS clients.
