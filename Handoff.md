@@ -2849,3 +2849,20 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   another control run, not the resident split. The split still
   requires a boot whose AUTOEXEC never loads the audio stack
   (VSBHDA + HDPMI32I), then RUNFN2 + FNDRIVE LOAD + MAP + launch.
+- **Bulk GPF investigation — precision note on boot type
+  (2026-12-23 23:30 AST).** The owner corrected a possible
+  misreading of the entries above: every boot in this
+  investigation — the successful 17:13 run and all six crash
+  runs — was a full cold boot of the same profile 4, the device
+  powered off between runs (his standing practice: he never
+  warm-reboots). The success-vs-crash difference is therefore
+  NOT a resident-set difference and NOT a boot-type difference:
+  the fault is intermittent within an identical software set,
+  matching the Dec 17 precedent (DOOM crashed with the same
+  arena signature, then passed later the same day). The per-boot
+  layout shift in the crash window (0681 on Dec 17 vs 0684 in
+  run 3, FNUPPER data at 0683 in the mapped boot) is consistent
+  with a corruption that fires on load but only sometimes lands
+  somewhere fatal. The resident split remains the planned
+  discriminator, because removing VSBHDA + HDPMI32I changes both
+  the layout and the interrupt-context actor set.
