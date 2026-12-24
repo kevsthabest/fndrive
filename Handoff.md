@@ -2996,3 +2996,47 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   game/config artifact, leaving the load-crash split
   verdict (audio complex) untouched; a crash on natural
   end reopens the wider reading.
+- **DOS/32A substitution staged — FreeDOS-compatibility
+  research, run 9 (inert file swap), and the SB rebind
+  (2026-12-24 ~00:05-00:11 AST).** The owner asked
+  whether the crashes could be a FreeDOS compatibility
+  issue. Research findings: SWAT was crash-prone on
+  period MS-DOS — SierraVault quotes a 1995 review
+  reporting it crashed under DOS repeatedly, including
+  when interrupting the opening briefing — and the
+  FreeDOS stack has a documented weak point: DOS/4GW
+  clashing with modern XMS/VCPI hosts and JEMM386/
+  JemmEx exceptions with DOS games (freedos-user
+  thread), for which DOS/32A substitution is the
+  community's standard cure. There is NO blanket
+  SWAT-on-FreeDOS incompatibility: the game installed,
+  played, and streamed FMV in this environment.
+  Run 9 (~00:07 AST, same profile/boot as run 8's
+  FNAGENTD session, audioDrv still NONE): a file-level
+  swap was staged first — DOS/32A 9.1.2 (official
+  dos32a-912-bin.zip, 215,399 B; DOS32A.EXE 27,504 B,
+  sha256 d189be60) installed as the game dir's
+  DOS4GW.EXE, the original backed up as DOS4GW.SV8.
+  SWAT launched via C:\SIERRA\SWAT.BAT, streamed bulk
+  reads into the ~2.95 MB resource region, and crashed;
+  the session ended by timeout at 00:08:32 after 258
+  requests. The crash carried the DOS/4GW banner —
+  proving the swap was INERT: SIERRAH.EXE does not load
+  the external DOS4GW.EXE. The real substitution is
+  the SB rebind: the DOS/32A Bind Utility (SB.EXE
+  9.1.2), run on the DynaBook via FNAGENTD, reported
+  SIERRAH.EXE as "DOS/4G DOS Extender bound to LE-style
+  file format" — the bound model confirmed by the tool
+  itself. It unbound the LE application (673,532 B) and
+  rebound it with the DOS32A stub: new SIERRAH.EXE =
+  701,068 B, sha256
+  19fd8a88f09fce0e7f633e3bd106d5eb717eda8c94fadeba8b02
+  8fa2422cc4d8. The original is preserved on-machine
+  as SIERRAH.SV8 (836,040 B); the unbound SIERRAH.le
+  intermediate also remains in the game dir. (A DOSBox
+  attempt on LAZYDOG to do the same rebind produced no
+  output file and left its copy untouched,
+  hash-verified — the on-machine route was used
+  instead.) Next: relaunch under DOS/32A, one variable
+  changed from run 9; the extender banner at startup/
+  crash is the in-band confirmation.
