@@ -2812,3 +2812,40 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   resolved the FNIPX freeze. PR #4 remains unmerged, now solely
   pending (a) the production EDX/ECX register fix and (b) a bulk
   speed re-measurement once SWAT can run at all.
+- **Bulk GPF investigation — memory-map evidence (2026-12-23
+  ~23:30 AST).** Captured via FNAGENTD from a live profile-4 boot
+  (MEM /C and MEM /D), FNDRIVE not yet loaded. Resident map
+  (conventional segments): 0292 DOS system data; 0294/02A1 FILES;
+  0319 LASTDRV; 03A9 STACKS data area (2,048 B); 0429-052B 4DOS;
+  0564 HDPMI32I program (plus 8,192 B data in upper memory at
+  CDCC); 05EF ATHINIT environment; 060E VSBHDA program stub (plus
+  512 B data upper at CFCD); 061F ATHINIT program; 0662 ATHINIT
+  data area (512 B); 0683 FNUPPER data area (3,056 B; FNUPPER
+  program 61,264 B in upper memory at D009); 0743/075D FNAGENTD
+  (43,824 B total). Correlations: (1) the exception-06 crash
+  window 0681-0684 (Dec 17: CS:EIP 0681:00000AC5; run 3: execution
+  at 0684 with its MCB destroyed) coincides with FNUPPER's
+  conventional data area (0683 in this boot; the window shifts
+  slightly per boot with layout), and run 3's JemmEx dump showed
+  the prev MCB at 0662 containing the ASCII string "IRQ
+  progres..." — 0662 in this boot is ATHINIT's data area. (2) Run
+  3's SS:ESP=03A9:00002D0A and Dec 17's second exception at
+  03A9:00006E3E both land in the DOS STACKS= data area (segment
+  03A9) — execution was on a DOS hardware-interrupt stack when the
+  fault surfaced. (3) first_mcb=0292 in the panic messages is
+  simply the DOS system data segment, a fixed landmark, not a
+  suspect. **This is correlation, not conviction:** the crash
+  window sits in the FNSTACK/ATH low-data neighborhood in a
+  same-profile map; it does not by itself convict FNUPPER, and
+  layout varies per boot. But it is the first address-level
+  evidence of the investigation, and it points away from FNDRIVE
+  (which loads above FNAGENTD) and away from the game. Also
+  recorded: RUNFN2.BAT in this boot logged FN2_FAIL stage=LOAD
+  because FNUPPER was already resident (loaded by profile 4's own
+  AUTOEXEC) — a double-load artifact, not a stack failure; the
+  stack was live (FNAGENTD answering at .213). And the current
+  boot is NOT a bare environment — VSBHDA and HDPMI32I are
+  resident via the profile, so a SWAT launch in this boot would be
+  another control run, not the resident split. The split still
+  requires a boot whose AUTOEXEC never loads the audio stack
+  (VSBHDA + HDPMI32I), then RUNFN2 + FNDRIVE LOAD + MAP + launch.
