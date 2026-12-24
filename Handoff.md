@@ -3040,3 +3040,37 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   instead.) Next: relaunch under DOS/32A, one variable
   changed from run 9; the extender banner at startup/
   crash is the in-band confirmation.
+- **Run 10 — SWAT under the DOS/32A-rebound
+  SIERRAH.EXE dies at birth; the DOS/32A axis is
+  CLOSED as a test route (2026-12-24 ~00:12 AST).**
+  Run 10 = the DOS/32A-rebound SIERRAH.EXE (701,068 B)
+  from the staging entry above, same boot profile
+  family (FNAGENTD session, fresh ATTACH 00:12:00/
+  00:12:08), audioDrv still NONE, bulk pair. Wire
+  record: exactly three DREADs at 00:12:19 — off 0
+  count 6937; off 2164112 count 13; off 2164125 count
+  224, the same opening trio every launch makes —
+  then silence. Screen (owner photo): the text-mode
+  display filled with structured garbage glyphs in
+  repeating rows — game/interpreter data rendered as
+  text — with no legible banner or error. Reading:
+  DOS/32A in default configuration breaks this
+  interpreter at birth; it never reached the load.
+  This matches the documented caveat that some
+  programs rely on undocumented DOS/4GW behaviour
+  DOS/32A does not reproduce (the Open Watcom piece
+  said as much; SIERRAH's DOS/4GW Professional TSF32
+  frames are a plausible instance). Verdict: the
+  DOS/32A axis is CLOSED as a test route — it changes
+  the extender's memory/DPMI behaviour so
+  fundamentally that the patient dies for unrelated
+  reasons, so it can neither convict nor clear the
+  DOS/4GW x JemmEx interaction theory. Rollback is
+  staged and ready: SIERRAH.SV8 (the original
+  DOS/4GW-bound build) and DOS4GW.SV8 are both
+  on-machine; restore is two COPYs. Standing results
+  unchanged: the load crashes implicate the audio
+  complex (profile 8 completed load + menu + FMV),
+  the skip crash is a separate thread (dead-pointer
+  0Eh), and the natural-end FMV test in profile 8 is
+  still the pending discriminator.
