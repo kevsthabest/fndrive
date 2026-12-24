@@ -2896,3 +2896,42 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   discriminator for the crash investigation. Note for the test:
   no Sound Blaster exists in profile 8, so SWAT may complain
   about audio or run silent; the load behaviour is the datum.
+- **Runs 7-8 — resident split: SWAT reaches its main menu
+  without the audio stack (2026-12-23 late evening).** Run 7
+  (~23:51 AST, profile 8 NO AUDIO + stock RESOURCE.CFG):
+  RECONNECT/MAP succeeded after the drive server on LAZYDOG
+  was found dead and restarted (it had exited silently after
+  the 20:01 session; bulk build restored, pid verified — an
+  ops note, not a test factor). SWAT launch: 3 DREADs,
+  7,174 B, then silence and a black screen; no keyboard/mouse
+  response; the owner power-cycled. Reading: the game hung at
+  its Sound Blaster probe — with no VSBHDA present and no
+  BLASTER variable, DACBLAST.DRV waits indefinitely. The hang
+  point (~7 KB in) is exactly where every profile-4 run had
+  streamed megabytes past, because VSBHDA answered the probe
+  there. Vehicle fix: RESOURCE.CFG audioDrv changed
+  DACBLAST.DRV -> NONE via FNAGENTD (original backed up
+  on-machine as RESOURCE.SV8; rest of the file
+  byte-identical), so the game skips DAC detection in the
+  no-audio profile. Run 8 (~23:56 AST, profile 8 + audioDrv
+  NONE): SWAT reached its MAIN MENU — the first successful
+  launch since 17:13. Audit log: 648 DREADs, 2,960,335 B
+  streamed in ~65 s (~45 KB/s, bulk negotiated: 409 reads
+  >502, max 8192), passing the ~2.9 MB stream region where
+  runs 4/5 died, ending in small menu-asset reads.
+  Interpretation, carefully: the implicated unit is the audio
+  complex as a whole — VSBHDA/HDPMI32I resident plus the
+  game's DAC use of it. Two variables changed together
+  (resident stack removed AND game DAC init disabled), so
+  this does not yet separate "VSBHDA resident alone" from
+  "game driving VSBHDA". The fault was intermittent (1
+  success in 7 with audio), so one clean launch is a strong
+  signal, not a conviction. Next discriminators on record:
+  (a) sustained play in this profile (mission/FMV streaming)
+  plus a relaunch; (b) the refinement run — profile 4 (audio
+  stack resident) with audioDrv still NONE: if that plays,
+  the trigger is the game's interaction with VSBHDA, not its
+  mere presence; if it crashes, resident presence suffices.
+  Preliminary bulk datum: the run-8 load averaged ~45 KB/s vs
+  the classic 19-26 KB/s band (mixed read sizes; not a pure
+  streaming benchmark).
