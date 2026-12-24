@@ -2787,3 +2787,28 @@ RUN B WIRE CENSUS (capture-20261222-131045.pcapng): DB flow 13:10:54-13:41:55 AS
   one more cold boot, unchanged BK6 setup, launch SWAT (the Dec 17
   incident was intermittent); (2) if it crashes again, a bare-profile
   resident split in the FNIPX-proven style.
+- **Bulk GPF investigation — follow-up, run 6 (2026-12-23 evening).**
+  At the owner's direction the whole `C:\SIERRA` tree was deleted
+  (via FNAGENTD DELTREE, verified gone), the bulk pair was restaged
+  (server restored to the bulk build `3447dccc`; client FNDRIVE.COM
+  restored to `b838c27d` from the on-machine backup — which DOS had
+  stored as `FNDRIVE.BUL`, the 8.3 truncation of `.BULK`;
+  hash-verified), SWAT was reinstalled fresh from Q:, and launched.
+  It crashed again, on the fresh install's first launch. Audit log:
+  one session from 19:59:45, bulk negotiated (276 DREADs >502, max
+  count 32768), 3,535,948 B read across install + launch; launch
+  traffic ends 20:01:56 amid the same small reads in the ~29 MB
+  resource region as run 1. **Conclusion: installed-game state is
+  now excluded at the wholesale level** — a fresh install's first
+  launch crashes too. Every FNDRIVE-side variable (bulk protocol,
+  bulk client, bulk server, PR #4 shared code, register clobbers,
+  the classic pair) and every game-side variable (config, SWAT.DAT,
+  full reinstall) has now been excluded with evidence. The
+  remaining suspect class is the resident environment of the
+  evening boots vs the one successful afternoon boot — the same
+  arena-corruption pattern as the Dec 17 precedent. Next
+  discriminator on record: a bare-profile resident split (stack +
+  FNDRIVE only, then add residents back in halves), the method that
+  resolved the FNIPX freeze. PR #4 remains unmerged, now solely
+  pending (a) the production EDX/ECX register fix and (b) a bulk
+  speed re-measurement once SWAT can run at all.
